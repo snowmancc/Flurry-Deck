@@ -1,0 +1,226 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+/** The kinds of block. */
+export type BlockKind = "cli" | "directory" | "whiteboard" | "windows";
+
+/** One window on a windows block: which block it shows and where on the surface. */
+export interface Pane {
+  blockId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Block {
+  id: string;
+  name: string;
+  kind: BlockKind | string;
+  /** CLI: the folder the program is started in. Directory: the folder shown. */
+  cwd: string;
+  /** CLI: the command to run; empty opens the system's command line. Empty for other kinds. */
+  command: string;
+  /** Whiteboard: the name of its file in `cwd`. Empty for other kinds. */
+  file: string;
+  /** CLI: the command its program gave, when it last ended, for going on with the same conversation. */
+  resume: string;
+  /** Windows: its windows, the one in front last. Empty for other kinds. */
+  panes: Pane[];
+  /** Windows: how far the surface has been moved. */
+  panX: number;
+  panY: number;
+  /** Windows: how large the surface is shown, in percent. 0 means as it is (100). */
+  zoom: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  collapsed: boolean;
+  blocks: Block[];
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  projects: Project[];
+  /** The block shown when this workspace was last looked at. */
+  activeBlockId: string | null;
+}
+
+export interface AppConfig {
+  workspaces: Workspace[];
+  activeWorkspaceId: string | null;
+}
+
+export interface Startup {
+  config: AppConfig;
+  /** Set when the saved settings could not be read: where they were kept. */
+  unreadableCopy: string | null;
+}
+
+export interface SessionInfo {
+  id: string;
+  blockId: string;
+  cwd: string;
+  /** The command the session was started with (empty: the command line). */
+  command: string;
+  running: boolean;
+  exitCode: number | null;
+}
+
+/** One thing in a folder of a directory block. */
+export interface Entry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  /** Milliseconds since 1970; 0 when the system does not say. */
+  modified: number;
+}
+
+/** What can be shown of a file: "binary" is not text, "large" is too big. */
+export interface Preview {
+  kind: "text" | "image" | "binary" | "large";
+  text: string | null;
+  mime: string | null;
+  size: number;
+  modified: number;
+}
+
+/** What other programs changed in the folder of the directory block on screen. */
+export interface DirChanges {
+  blockId: string;
+  /** Too much to list: everything shown should be read again. */
+  all: boolean;
+  paths: string[];
+}
+
+/** A whiteboard's file as it is on disk. */
+/** One thing an agent said about itself, through its hooks. */
+export interface AgentEvent {
+  blockId: string;
+  /** The terminal session it came from. */
+  sessionId: string;
+  state: "working" | "permission" | "question" | "done" | "error" | "idle";
+  message: string;
+  /** The command that goes on with this conversation, when the agent gave its id. */
+  resume: string | null;
+}
+
+export interface BoardFile {
+  content: string;
+  /** When the file was last changed, to notice other programs' changes. */
+  mtime: number;
+}
+
+export type ErrorKind = "not_found" | "invalid" | "forbidden" | "conflict" | "io";
+
+export interface AppError {
+  kind: ErrorKind;
+  message: string;
+}
+
+export function isAppError(e: unknown): e is AppError {
+  return typeof e === "object" && e !== null && "kind" in e && "message" in e;
+}
+
+export function errorMessage(e: unknown): string {
+  if (isAppError(e)) return e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+export const api = {
+  getStartup: () => invoke<Startup>("get_startup"),
+
+  createWorkspace: (name: string) => invoke<AppConfig>("create_workspace", { name }),
+  renameWorkspace: (id: string, name: string) => invoke<AppConfig>("rename_workspace", { id, name }),
+  /** Ends the programs of the workspace's blocks. */
+  deleteWorkspace: (id: string) => invoke<AppConfig>("delete_workspace", { id }),
+  setActiveWorkspace: (id: string) => invoke<AppConfig>("set_active_workspace", { id }),
+
+  createProject: (workspaceId: string, name: string) =>
+    invoke<AppConfig>("create_project", { workspaceId, name }),
+  renameProject: (id: string, name: string) => invoke<AppConfig>("rename_project", { id, name }),
+  setProjectCollapsed: (id: string, collapsed: boolean) =>
+    invoke<AppConfig>("set_project_collapsed", { id, collapsed }),
+  /** Ends the programs of the project's blocks. */
+  deleteProject: (id: string) => invoke<AppConfig>("delete_project", { id }),
+  /** Puts the project just before `before`, or last when null. */
+  moveProject: (id: string, before: string | null) => invoke<AppConfig>("move_project", { id, before }),
+
+  /** The new block becomes the one its workspace shows. */
+  createBlock: (projectId: string, name: string, kind: BlockKind, cwd: string, command: string, file: string) =>
+    invoke<AppConfig>("create_block", { projectId, name, kind, cwd, command, file }),
+  /** Pointing a whiteboard at a file that is not there makes an empty one; an existing file is left as it is. */
+  updateBlock: (id: string, name: string, cwd: string, command: string, file: string) =>
+    invoke<AppConfig>("update_block", { id, name, cwd, command, file }),
+  /** Ends the block's program. */
+  deleteBlock: (id: string) => invoke<AppConfig>("delete_block", { id }),
+  /** Puts the block into the project just before `before`, or last when null. */
+  moveBlock: (id: string, projectId: string, before: string | null) =>
+    invoke<AppConfig>("move_block", { id, projectId, before }),
+  /** The windows of a windows block (the one in front last) and where its surface is. */
+  setPanes: (id: string, panes: Pane[], panX: number, panY: number, zoom: number) =>
+    invoke<AppConfig>("set_panes", { id, panes, panX, panY, zoom }),
+  setActiveBlock: (workspaceId: string, blockId: string | null) =>
+    invoke<AppConfig>("set_active_block", { workspaceId, blockId }),
+
+  /**
+   * Starts the block's program, or re-attaches to the one it is already
+   * running (its earlier output is then replayed to `onOutput`).
+   */
+  blockSetResume: (id: string, resume: string) => invoke<AppConfig>("block_set_resume", { id, resume }),
+  sessionStart: (
+    blockId: string,
+    cols: number,
+    rows: number,
+    resume: boolean,
+    onOutput: (data: Uint8Array) => void,
+  ) => {
+    const channel = new Channel<ArrayBuffer | number[]>();
+    channel.onmessage = (data) => onOutput(new Uint8Array(data));
+    return invoke<SessionInfo>("session_start", { blockId, cols, rows, resume, onOutput: channel });
+  },
+  sessionWrite: (id: string, data: string) => invoke<void>("session_write", { id, data }),
+  sessionResize: (id: string, cols: number, rows: number) =>
+    invoke<void>("session_resize", { id, cols, rows }),
+  sessionKill: (id: string) => invoke<void>("session_kill", { id }),
+  sessionList: () => invoke<SessionInfo[]>("session_list"),
+
+  // Directory blocks: every path must lie inside the block's folder.
+  dirList: (blockId: string, path: string) => invoke<Entry[]>("dir_list", { blockId, path }),
+  filePreview: (blockId: string, path: string) => invoke<Preview>("file_preview", { blockId, path }),
+  fileImage: (blockId: string, path: string) => invoke<ArrayBuffer>("file_image", { blockId, path }),
+  /** These four return the new path. Nothing is ever replaced. */
+  fileCreate: (blockId: string, dir: string, name: string) => invoke<string>("file_create", { blockId, dir, name }),
+  folderCreate: (blockId: string, dir: string, name: string) =>
+    invoke<string>("folder_create", { blockId, dir, name }),
+  entryRename: (blockId: string, path: string, name: string) =>
+    invoke<string>("entry_rename", { blockId, path, name }),
+  entryMove: (blockId: string, path: string, dir: string) => invoke<string>("entry_move", { blockId, path, dir }),
+  /** To the system's recycle bin. */
+  entryDelete: (blockId: string, path: string) => invoke<void>("entry_delete", { blockId, path }),
+  /** With the program the system uses for it. */
+  entryOpen: (blockId: string, path: string) => invoke<void>("entry_open", { blockId, path }),
+  entryReveal: (blockId: string, path: string) => invoke<void>("entry_reveal", { blockId, path }),
+  /** Web and mail links only. */
+  linkOpen: (url: string) => invoke<void>("link_open", { url }),
+  /** Changes then arrive as "dir-changed" events; one folder is watched at a time. */
+  dirWatch: (blockId: string) => invoke<void>("dir_watch", { blockId }),
+  dirUnwatch: (blockId: string) => invoke<void>("dir_unwatch", { blockId }),
+
+  // Whiteboard blocks.
+  boardRead: (blockId: string) => invoke<BoardFile>("board_read", { blockId }),
+  /** When the file was last changed; null when it is not there. */
+  boardStat: (blockId: string) => invoke<number | null>("board_stat", { blockId }),
+  /**
+   * Saves the drawing and returns the file's new change time. Refused as a
+   * "conflict" when the file is not the one last seen (`expected`); null
+   * writes regardless.
+   */
+  boardWrite: (blockId: string, content: string, expected: number | null) =>
+    invoke<number>("board_write", { blockId, content, expected }),
+  boardReveal: (blockId: string) => invoke<void>("board_reveal", { blockId }),
+};

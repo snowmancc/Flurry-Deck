@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Flurry</title>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <!-- The whiteboard's fonts come with the app, not from the network. -->
+    <script>
+      // The look picked last time, before anything is drawn.
+      try {
+        var t = localStorage.getItem("flurry.theme");
+        var light = t === "light" || (t === "system" && !matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+      } catch (e) {}
+      window.EXCALIDRAW_ASSET_PATH = "/excalidraw/";
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

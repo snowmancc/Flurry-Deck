@@ -1,0 +1,459 @@
+//! Thin Tauri command wrappers around the pure modules.
+
+use crate::files::{self, Entry, Preview};
+use crate::board::{self, BoardFile};
+use crate::models::{AppConfig, AppError, AppResult, Pane, SessionInfo, KIND_CLI, KIND_DIRECTORY, KIND_WHITEBOARD};
+use crate::pty::{Sessions, Spawn};
+use crate::watch::WatchState;
+use crate::{config, launch};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
+
+pub struct AppState {
+    pub config: Mutex<AppConfig>,
+    pub config_path: PathBuf,
+    /// Where settings that could not be read at startup were copied to.
+    pub unreadable_copy: Option<String>,
+    /// Where agents started here leave word of themselves.
+    pub hook_dir: PathBuf,
+    /// The settings that make Claude Code do so; None when they could not be written.
+    pub hook_settings: Option<PathBuf>,
+}
+
+impl AppState {
+    /// Apply a change to a copy of the config, persist it, then commit it.
+    /// If saving fails, the in-memory config is left as it was.
+    fn mutate<T>(&self, f: impl FnOnce(&mut AppConfig) -> AppResult<T>) -> AppResult<(AppConfig, T)> {
+        let mut guard = self.config.lock().unwrap();
+        let mut next = guard.clone();
+        let value = f(&mut next)?;
+        config::save(&self.config_path, &next)?;
+        *guard = next.clone();
+        Ok((next, value))
+    }
+
+    fn change(&self, f: impl FnOnce(&mut AppConfig) -> AppResult<()>) -> AppResult<AppConfig> {
+        self.mutate(f).map(|(config, _)| config)
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Startup {
+    config: AppConfig,
+    /// Set when the saved settings could not be read: where they were kept.
+    unreadable_copy: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_startup(state: State<AppState>) -> Startup {
+    Startup {
+        config: state.config.lock().unwrap().clone(),
+        unreadable_copy: state.unreadable_copy.clone(),
+    }
+}
+
+// ---- Workspaces ----
+
+#[tauri::command]
+pub fn create_workspace(state: State<AppState>, name: String) -> AppResult<AppConfig> {
+    state.change(|c| config::create_workspace(c, &name).map(|_| ()))
+}
+
+#[tauri::command]
+pub fn rename_workspace(state: State<AppState>, id: String, name: String) -> AppResult<AppConfig> {
+    state.change(|c| config::rename_workspace(c, &id, &name))
+}
+
+#[tauri::command]
+pub fn delete_workspace(
+    state: State<AppState>,
+    sessions: State<Sessions>,
+    watching: State<WatchState>,
+    id: String,
+) -> AppResult<AppConfig> {
+    let (cfg, gone) = state.mutate(|c| config::delete_workspace(c, &id))?;
+    sessions.drop_blocks(&gone);
+    watching.drop_blocks(&gone);
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn set_active_workspace(state: State<AppState>, id: String) -> AppResult<AppConfig> {
+    state.change(|c| config::set_active_workspace(c, &id))
+}
+
+// ---- Projects ----
+
+#[tauri::command]
+pub fn create_project(state: State<AppState>, workspace_id: String, name: String) -> AppResult<AppConfig> {
+    state.change(|c| config::create_project(c, &workspace_id, &name).map(|_| ()))
+}
+
+#[tauri::command]
+pub fn rename_project(state: State<AppState>, id: String, name: String) -> AppResult<AppConfig> {
+    state.change(|c| config::rename_project(c, &id, &name))
+}
+
+#[tauri::command]
+pub fn set_project_collapsed(state: State<AppState>, id: String, collapsed: bool) -> AppResult<AppConfig> {
+    state.change(|c| config::set_project_collapsed(c, &id, collapsed))
+}
+
+#[tauri::command]
+pub fn delete_project(
+    state: State<AppState>,
+    sessions: State<Sessions>,
+    watching: State<WatchState>,
+    id: String,
+) -> AppResult<AppConfig> {
+    let (cfg, gone) = state.mutate(|c| config::delete_project(c, &id))?;
+    sessions.drop_blocks(&gone);
+    watching.drop_blocks(&gone);
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn move_project(state: State<AppState>, id: String, before: Option<String>) -> AppResult<AppConfig> {
+    state.change(|c| config::move_project(c, &id, before.as_deref()))
+}
+
+// ---- Blocks ----
+
+#[tauri::command]
+pub fn create_block(
+    state: State<AppState>,
+    project_id: String,
+    name: String,
+    kind: String,
+    cwd: String,
+    command: String,
+    file: Option<String>,
+) -> AppResult<AppConfig> {
+    state.change(|c| {
+        let id = config::create_block(c, &project_id, &name, &kind, &cwd, &command, file.as_deref().unwrap_or(""))?;
+        ensure_board(c, &id)
+    })
+}
+
+/// A whiteboard's file is made when the block is pointed at it; one that is
+/// already there is the drawing the block shows, and is left as it is.
+fn ensure_board(config: &AppConfig, block_id: &str) -> AppResult<()> {
+    match config::block(config, block_id) {
+        Some(b) if b.kind == KIND_WHITEBOARD => board::ensure(&board::path(&b.cwd, &b.file)),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub fn update_block(
+    state: State<AppState>,
+    id: String,
+    name: String,
+    cwd: String,
+    command: String,
+    file: Option<String>,
+) -> AppResult<AppConfig> {
+    state.change(|c| {
+        config::update_block(c, &id, &name, &cwd, &command, file.as_deref().unwrap_or(""))?;
+        ensure_board(c, &id)
+    })
+}
+
+#[tauri::command]
+pub fn delete_block(
+    state: State<AppState>,
+    sessions: State<Sessions>,
+    watching: State<WatchState>,
+    id: String,
+) -> AppResult<AppConfig> {
+    let cfg = state.change(|c| config::delete_block(c, &id))?;
+    watching.drop_blocks(std::slice::from_ref(&id));
+    sessions.drop_blocks(&[id]);
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn set_panes(
+    state: State<AppState>,
+    id: String,
+    panes: Vec<Pane>,
+    pan_x: i32,
+    pan_y: i32,
+    zoom: Option<i32>,
+) -> AppResult<AppConfig> {
+    state.change(|c| {
+        config::set_panes(c, &id, &panes, pan_x, pan_y)?;
+        zoom.map_or(Ok(()), |z| config::set_zoom(c, &id, z))
+    })
+}
+
+#[tauri::command]
+pub fn move_block(
+    state: State<AppState>,
+    id: String,
+    project_id: String,
+    before: Option<String>,
+) -> AppResult<AppConfig> {
+    state.change(|c| config::move_block(c, &id, &project_id, before.as_deref()))
+}
+
+#[tauri::command]
+pub fn set_active_block(
+    state: State<AppState>,
+    workspace_id: String,
+    block_id: Option<String>,
+) -> AppResult<AppConfig> {
+    state.change(|c| config::set_active_block(c, &workspace_id, block_id.as_deref()))
+}
+
+// ---- Terminal sessions ----
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SessionExit {
+    id: String,
+    code: Option<u32>,
+}
+
+#[tauri::command]
+pub fn block_set_resume(state: State<AppState>, id: String, resume: String) -> AppResult<AppConfig> {
+    state.change(|c| config::set_block_resume(c, &id, &resume))
+}
+
+/// Start the block's program, or show again the one it is already running
+/// (what that one has printed so far is replayed to `on_output`).
+#[tauri::command(async)]
+pub fn session_start(
+    app: AppHandle,
+    state: State<AppState>,
+    sessions: State<Sessions>,
+    block_id: String,
+    cols: u16,
+    rows: u16,
+    resume: Option<bool>,
+    on_output: Channel<InvokeResponseBody>,
+) -> AppResult<SessionInfo> {
+    let block = config::block(&state.config.lock().unwrap(), &block_id)
+        .ok_or_else(|| AppError::not_found("找不到工作區塊"))?;
+    if block.kind != KIND_CLI {
+        return Err(AppError::invalid("這個工作區塊不是終端機"));
+    }
+    let sink: crate::pty::Sink =
+        Box::new(move |bytes| on_output.send(InvokeResponseBody::Raw(bytes.to_vec())).is_ok());
+
+    // One session per block: an existing one is shown again, not doubled.
+    if let Some(existing) = sessions.running_for(&block_id) {
+        return sessions.attach(&existing.id, sink, cols, rows);
+    }
+
+    let cwd = PathBuf::from(&block.cwd);
+    if !cwd.is_dir() {
+        return Err(AppError::not_found(format!("找不到啟動目錄：{}", block.cwd)));
+    }
+    // Going on with the last conversation runs the command the program gave
+    // for that, in place of the block's own.
+    let resumed = resume.unwrap_or(false) && launch::is_resume(&block.resume);
+    let wanted = if resumed { &block.resume } else { &block.command };
+    // Claude Code is asked to say how it is doing; what the block shows as its command stays as written.
+    let run = match &state.hook_settings {
+        Some(settings) => crate::agent::with_hooks(wanted, settings),
+        None => wanted.clone(),
+    };
+    let (program, args) = launch::resolve(&run);
+    let env = vec![
+        (crate::agent::ENV_DIR.to_string(), state.hook_dir.to_string_lossy().to_string()),
+        (crate::agent::ENV_BLOCK.to_string(), block_id.clone()),
+    ];
+    sessions.start(
+        Spawn {
+            block_id,
+            command: block.command,
+            program,
+            args,
+            env,
+            cwd,
+            cols,
+            rows,
+        },
+        sink,
+        Box::new(move |id, code| {
+            let _ = app.emit("session-exit", SessionExit { id, code });
+        }),
+    )
+}
+
+#[tauri::command]
+pub fn session_write(sessions: State<Sessions>, id: String, data: String) -> AppResult<()> {
+    sessions.write(&id, data.as_bytes())
+}
+
+#[tauri::command]
+pub fn session_resize(sessions: State<Sessions>, id: String, cols: u16, rows: u16) -> AppResult<()> {
+    sessions.resize(&id, cols, rows)
+}
+
+#[tauri::command]
+pub fn session_kill(sessions: State<Sessions>, id: String) {
+    sessions.kill(&id);
+}
+
+#[tauri::command]
+pub fn session_list(sessions: State<Sessions>) -> Vec<SessionInfo> {
+    sessions.list()
+}
+
+// ---- Directory blocks ----
+
+/// The folder of a directory block. Every path the view sends is checked
+/// against it, so the block cannot reach anything outside.
+fn dir_root(state: &State<AppState>, block_id: &str) -> AppResult<PathBuf> {
+    let block = config::block(&state.config.lock().unwrap(), block_id)
+        .ok_or_else(|| AppError::not_found("找不到工作區塊"))?;
+    if block.kind != KIND_DIRECTORY {
+        return Err(AppError::invalid("這個工作區塊不是目錄"));
+    }
+    Ok(PathBuf::from(block.cwd))
+}
+
+fn text(path: PathBuf) -> String {
+    path.to_string_lossy().to_string()
+}
+
+#[tauri::command(async)]
+pub fn dir_list(state: State<AppState>, block_id: String, path: String) -> AppResult<Vec<Entry>> {
+    files::list(&dir_root(&state, &block_id)?, &PathBuf::from(path))
+}
+
+#[tauri::command(async)]
+pub fn file_preview(state: State<AppState>, block_id: String, path: String) -> AppResult<Preview> {
+    files::preview(&dir_root(&state, &block_id)?, &PathBuf::from(path))
+}
+
+/// An image file's contents, as raw bytes.
+#[tauri::command(async)]
+pub fn file_image(state: State<AppState>, block_id: String, path: String) -> AppResult<tauri::ipc::Response> {
+    files::image_bytes(&dir_root(&state, &block_id)?, &PathBuf::from(path)).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+pub fn file_create(state: State<AppState>, block_id: String, dir: String, name: String) -> AppResult<String> {
+    files::create_file(&dir_root(&state, &block_id)?, &PathBuf::from(dir), &name).map(text)
+}
+
+#[tauri::command(async)]
+pub fn folder_create(state: State<AppState>, block_id: String, dir: String, name: String) -> AppResult<String> {
+    files::create_folder(&dir_root(&state, &block_id)?, &PathBuf::from(dir), &name).map(text)
+}
+
+#[tauri::command(async)]
+pub fn entry_rename(state: State<AppState>, block_id: String, path: String, name: String) -> AppResult<String> {
+    files::rename(&dir_root(&state, &block_id)?, &PathBuf::from(path), &name).map(text)
+}
+
+#[tauri::command(async)]
+pub fn entry_move(state: State<AppState>, block_id: String, path: String, dir: String) -> AppResult<String> {
+    files::move_into(&dir_root(&state, &block_id)?, &PathBuf::from(path), &PathBuf::from(dir)).map(text)
+}
+
+/// To the system's recycle bin.
+#[tauri::command(async)]
+pub fn entry_delete(state: State<AppState>, block_id: String, path: String) -> AppResult<()> {
+    files::delete(&dir_root(&state, &block_id)?, &PathBuf::from(path))
+}
+
+/// Open a file or folder with the program the system uses for it.
+#[tauri::command(async)]
+pub fn entry_open(app: AppHandle, state: State<AppState>, block_id: String, path: String) -> AppResult<()> {
+    files::inside(&dir_root(&state, &block_id)?, &PathBuf::from(&path))?;
+    app.opener().open_path(path, None::<&str>).map_err(AppError::io)
+}
+
+/// Show a file or folder in the system's file manager.
+#[tauri::command(async)]
+pub fn entry_reveal(app: AppHandle, state: State<AppState>, block_id: String, path: String) -> AppResult<()> {
+    files::inside(&dir_root(&state, &block_id)?, &PathBuf::from(&path))?;
+    app.opener().reveal_item_in_dir(&path).map_err(AppError::io)
+}
+
+/// Open a link from a document in the system's browser or mail program.
+#[tauri::command(async)]
+pub fn link_open(app: AppHandle, url: String) -> AppResult<()> {
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+        return Err(AppError::invalid("只能開啟網頁或電子郵件連結"));
+    }
+    app.opener().open_url(url, None::<&str>).map_err(AppError::io)
+}
+
+/// Watch the block's folder, in place of the one watched before; changes
+/// arrive as `dir-changed` events.
+#[tauri::command(async)]
+pub fn dir_watch(
+    app: AppHandle,
+    state: State<AppState>,
+    watching: State<WatchState>,
+    block_id: String,
+) -> AppResult<()> {
+    let root = dir_root(&state, &block_id)?;
+    if !root.is_dir() {
+        return Err(AppError::not_found(format!("找不到資料夾：{}", root.display())));
+    }
+    watching
+        .watch(&block_id, &root, move |changes| {
+            let _ = app.emit("dir-changed", changes);
+        })
+        .map_err(|e| AppError::new("io", format!("無法監看資料夾：{e}")))
+}
+
+#[tauri::command]
+pub fn dir_unwatch(watching: State<WatchState>, block_id: String) {
+    watching.unwatch(&block_id);
+}
+
+// ---- Whiteboard blocks ----
+
+/// The file of a whiteboard block.
+fn board_path(state: &State<AppState>, block_id: &str) -> AppResult<PathBuf> {
+    let block = config::block(&state.config.lock().unwrap(), block_id)
+        .ok_or_else(|| AppError::not_found("找不到工作區塊"))?;
+    if block.kind != KIND_WHITEBOARD {
+        return Err(AppError::invalid("這個工作區塊不是白板"));
+    }
+    Ok(board::path(&block.cwd, &block.file))
+}
+
+#[tauri::command(async)]
+pub fn board_read(state: State<AppState>, block_id: String) -> AppResult<BoardFile> {
+    board::read(&board_path(&state, &block_id)?)
+}
+
+/// When the file was last changed; null when it is not there.
+#[tauri::command(async)]
+pub fn board_stat(state: State<AppState>, block_id: String) -> AppResult<Option<u64>> {
+    Ok(board::stat(&board_path(&state, &block_id)?))
+}
+
+/// Save the drawing; refused as a "conflict" when the file is not the one
+/// the view last saw (`expected`), unless `expected` is null. Returns the
+/// file's new change time.
+#[tauri::command(async)]
+pub fn board_write(
+    state: State<AppState>,
+    block_id: String,
+    content: String,
+    expected: Option<u64>,
+) -> AppResult<u64> {
+    board::write(&board_path(&state, &block_id)?, &content, expected)
+}
+
+/// Show the drawing's file in the system's file manager.
+#[tauri::command(async)]
+pub fn board_reveal(app: AppHandle, state: State<AppState>, block_id: String) -> AppResult<()> {
+    let path = board_path(&state, &block_id)?;
+    app.opener().reveal_item_in_dir(&path).map_err(AppError::io)
+}

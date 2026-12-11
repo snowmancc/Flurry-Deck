@@ -8,6 +8,7 @@
     "build": "npm run assets && tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "release": "node scripts/release.mjs",
     "test": "vitest run",
     "e2e": "node e2e/real.mjs",
     "assets": "node scripts/copy-excalidraw-assets.mjs"

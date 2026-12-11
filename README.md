@@ -18,14 +18,53 @@
 完全在本機運作，不需要網路或帳號。目前只在 Windows 11 上測過。
 
 
-## 開發
+## 編譯
 
-需要 Node.js、Rust、WebView2（Windows 11 內建）。
+需要 Node.js、Rust（stable）與 WebView2（Windows 11 內建）。第一次先安裝相依套件：
 
 ```
 npm install
-npm run tauri dev      # 開發模式
-npm run tauri build    # 產生安裝檔，在 src-tauri/target/release/bundle/
+```
+
+### 開發時
+
+```
+npm run tauri dev
+```
+
+開一個會隨原始碼更新的視窗。前端由 Vite 提供（連接埠 1430）。
+
+### 自己用的版本
+
+```
+npm run tauri build
+```
+
+產生：
+
+- `src-tauri/target/release/flurry.exe`：單一執行檔，可以直接執行。
+- `src-tauri/target/release/bundle/msi/` 與 `bundle/nsis/`：兩種安裝檔，擇一即可。
+
+FlurryDeck 開著的時候執行檔被鎖住，會編譯失敗（`存取被拒`）；先關掉再編譯。
+
+### 給別人用的版本
+
+```
+npm run release
+```
+
+和上面一樣產生執行檔與兩種安裝檔，另外多一個免安裝的 `bundle/portable/FlurryDeck_<版本>_x64-portable.zip`（解壓縮後執行 `FlurryDeck.exe`）。
+
+要發給別人時請用這個指令，不要用 `npm run tauri build`：一般的編譯會把這台電腦的資料夾路徑（含 Windows 帳號名稱）寫進程式，`release` 會把它們換掉，並在打包前檢查一次，找得到帳號名稱就中止。第一次執行，或和 `tauri build` 交替使用時，所有元件都要重編，會比較久。
+
+發出去的檔案不含你的設定（見「資料放在哪裡」）。沒有數位簽章，別人執行時 Windows 可能顯示「不明發行者」的警告。
+
+### 更換圖示
+
+圖示的來源是 `src-tauri/app-icon.png`（1024×1024，圓角、透明邊）。換掉它之後重新產生各種尺寸：
+
+```
+npx tauri icon src-tauri/app-icon.png
 ```
 
 ## 測試

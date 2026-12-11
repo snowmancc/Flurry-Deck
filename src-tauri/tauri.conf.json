@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Flurry",
+  "productName": "FlurryDeck",
   "version": "0.1.0",
   "identifier": "dev.flurry.app",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Flurry",
+        "title": "FlurryDeck",
         "width": 1280,
         "height": 820,
         "minWidth": 720,

@@ -20,7 +20,8 @@ function Welcome() {
   if (!ws) {
     return (
       <div className="placeholder">
-        <h2>歡迎使用 Flurry</h2>
+        <h2>歡迎使用 FlurryDeck</h2>
+        <p className="muted">一群 agent 的忙亂，收在同一座指揮台</p>
         <p>先建立一個 workspace，再在裡面用專案區塊整理你的工作區塊。</p>
         <div className="placeholder-actions">
           <button className="primary" onClick={() => void createWorkspace()}>

@@ -38,7 +38,7 @@ function StatusCard({ block, scale }: { block: Block; scale: number }) {
   const state = agent ? agent.state : !session ? "idle" : !session.running ? "ended" : activity.working ? "working" : "running";
   const label = agent
     ? AGENT_LABEL[agent.state]
-    : { idle: "未啟動", ended: "已結束", working: "工作中", running: "執行中" }[state as "idle" | "ended" | "working" | "running"];
+    : { idle: "尚未啟動", ended: "已結束", working: "工作中", running: "執行中" }[state as "idle" | "ended" | "working" | "running"];
   return (
     <div
       className={`status-card card-${state}${agent && needsMe(agent) ? " needs-me" : ""}`}

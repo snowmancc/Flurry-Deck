@@ -18,8 +18,8 @@ export interface AgentInfo {
 
 export const AGENT_LABEL: Record<AgentState, string> = {
   working: "工作中",
-  permission: "等待授權",
-  question: "在問問題",
+  permission: "等你回答",
+  question: "等你回答",
   done: "完成",
   error: "出錯",
 };

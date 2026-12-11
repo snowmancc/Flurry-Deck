@@ -803,7 +803,7 @@ try {
   await say('hook Notification {"notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}');
   check("waiting for permission shows as that", await hasState(claude, "permission"));
   check("and is in the inbox", (await inboxCount()) === 1);
-  check("the system is told, once", await until(async () => (await notified()).length === 1, 4000) && (await notified())[0].title === "claude-1：等待授權" && (await notified())[0].body.includes("permission to use Bash"), JSON.stringify(await notified()));
+  check("the system is told, once", await until(async () => (await notified()).length === 1, 4000) && (await notified())[0].title === "claude-1：等你回答" && (await notified())[0].body.includes("permission to use Bash"), JSON.stringify(await notified()));
   await shot("17-agent-waiting");
   await say('hook PostToolUse {"tool_name":"Bash"}');
   check("once allowed it is at work again and out of the inbox", (await hasState(claude, "working")) && (await inboxCount()) === 0);

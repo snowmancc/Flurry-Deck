@@ -55,7 +55,7 @@ function CliView({ block }: { block: Block }) {
   const stale = running && session !== undefined && (session.cwd !== block.cwd || session.command !== block.command);
   /** Nothing has been started here since Flurry opened: that is for the user to ask. */
   const waiting = !session && !error && !busy;
-  const status = error ? "無法啟動" : running ? "執行中" : session ? "已結束" : busy ? "啟動中…" : "未啟動";
+  const status = error ? "無法啟動" : running ? "執行中" : session ? "已結束" : busy ? "啟動中…" : "尚未啟動";
 
   return (
     <section className="block-view">

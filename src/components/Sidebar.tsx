@@ -26,19 +26,22 @@ import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./Menu";
 
 declare const __APP_VERSION__: string;
 
+/** Each version is named after a kind of snow, in turn: Powder, Rime, Sleet, Graupel, Firn. */
+const CODENAME = "Powder";
+
 /** "none": a block without a program, which has no state to show. */
 type BlockState = "permission" | "question" | "error" | "done" | "unread" | "working" | "running" | "ended" | "idle" | "none";
 
 const STATE_LABEL: Record<BlockState, string> = {
-  permission: "等待授權",
-  question: "在問問題",
+  permission: "等你回答",
+  question: "等你回答",
   error: "出錯",
-  done: "完成，還沒看",
+  done: "完成",
   unread: "有新動靜",
   working: "工作中",
   running: "執行中",
   ended: "已結束",
-  idle: "未啟動",
+  idle: "尚未啟動",
   none: "",
 };
 
@@ -385,7 +388,9 @@ export function Sidebar() {
         </button>
       )}
       <footer className="sidebar-footer">
-        <span aria-hidden="true">Flurry {__APP_VERSION__}</span>
+        <span aria-hidden="true" title={`FlurryDeck ${__APP_VERSION__}「${CODENAME}」`}>
+          Flurry {__APP_VERSION__}
+        </span>
         <button type="button" className="theme-button" onClick={themeMenu}>
           外觀：{THEME_LABELS[choice]}
         </button>

@@ -6,6 +6,15 @@ export const PASTE_PICTURE = "\x1bv";
 /** How long the agent is given to take the picture before the words follow. */
 export const AFTER_PICTURE_MS = 400;
 
+/** Enter, as a terminal sends it. */
+export const ENTER = "\r";
+
+/**
+ * How long after the picture was asked for Enter is pressed for the user: the
+ * agent must have taken the picture by then, or the words go without it.
+ */
+export const BEFORE_ENTER_MS = 1500;
+
 /** The most that is typed for the user. */
 export const WORDS_MOST = 2000;
 
@@ -27,6 +36,25 @@ export function asTyped(words: string): string {
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
     .trim()
     .slice(0, WORDS_MOST);
+}
+
+const ENTER_KEY = "flurry.sendEnter";
+
+/** Whether the user last chose to have Enter pressed for them. Off until chosen. */
+export function sendsAtOnce(): boolean {
+  try {
+    return localStorage.getItem(ENTER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function rememberAtOnce(on: boolean): void {
+  try {
+    localStorage.setItem(ENTER_KEY, on ? "1" : "0");
+  } catch {
+    // Not remembered: asked again next time, off.
+  }
 }
 
 const KEY = "flurry.sendTo.";

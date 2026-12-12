@@ -6,7 +6,19 @@ import { api, errorMessage, isAppError, type Block } from "../lib/api";
 import { parseScene, registerFlush } from "../lib/board";
 import { AGENT_LABEL } from "../lib/attention";
 import { commandLabel } from "../lib/presets";
-import { AFTER_PICTURE_MS, asTyped, lastTarget, PASTE_PICTURE, rememberTarget, takesPictures, WORDS_MOST } from "../lib/send";
+import {
+  AFTER_PICTURE_MS,
+  asTyped,
+  BEFORE_ENTER_MS,
+  ENTER,
+  lastTarget,
+  PASTE_PICTURE,
+  rememberAtOnce,
+  rememberTarget,
+  sendsAtOnce,
+  takesPictures,
+  WORDS_MOST,
+} from "../lib/send";
 import { useSessions } from "../state/sessions";
 import { activeWorkspace, allBlocks, useStore } from "../state/store";
 import { Modal } from "./Dialogs";
@@ -94,7 +106,7 @@ function SendDialog({
   board: Block;
   /** What was already filled in, when the dialog comes back from marking a rectangle. */
   draft: SendDraft;
-  onSend: (target: Block, words: string, region: Region | null) => void;
+  onSend: (target: Block, words: string, region: Region | null, atOnce: boolean) => void;
   /** Leave the dialog to mark a rectangle on the drawing, keeping what is filled in. */
   onMark: (draft: SendDraft) => void;
   onClose: () => void;
@@ -108,13 +120,15 @@ function SendDialog({
   const [chosen, setChosen] = useState(() => draft.chosen ?? lastTarget(board.id));
   const [words, setWords] = useState(draft.words);
   const [region, setRegion] = useState(draft.region);
+  /** Enter is pressed for the user. Only ever for Claude Code: on a command line the words would be run. */
+  const [atOnce, setAtOnce] = useState(sendsAtOnce);
   const target = targets.find((b) => b.id === chosen) ?? targets[0];
   const plain = target ? !takesPictures(sessions[target.id]?.command ?? "") : false;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!target || (plain && !asTyped(words))) return;
-    onSend(target, asTyped(words), plain ? null : region);
+    onSend(target, asTyped(words), plain ? null : region, !plain && atOnce);
   };
 
   if (!target) {
@@ -178,14 +192,27 @@ function SendDialog({
         <p className={plain ? "notice" : "muted"}>
           {plain
             ? `「${target.name}」不是 Claude Code，圖片對它沒有意義：只會把這句話打進去，不貼圖片。`
-            : "圖片會放進剪貼簿，再貼到它的輸入列，接著打上這句話。不會替你按 Enter。"}
+            : atOnce
+              ? "圖片會放進剪貼簿，再貼到它的輸入列，接著打上這句話，然後替你按 Enter 送出。"
+              : "圖片會放進剪貼簿，再貼到它的輸入列，接著打上這句話。不會替你按 Enter。"}
         </p>
+        {!plain && (
+          <label className="send-at-once">
+            <input type="checkbox" checked={atOnce} onChange={(e) => {
+                // Kept at once: the dialog is left and come back to when a rectangle is marked.
+                rememberAtOnce(e.target.checked);
+                setAtOnce(e.target.checked);
+              }}
+            />
+            <span>直接送出，不必再到那個區塊按 Enter</span>
+          </label>
+        )}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             取消
           </button>
           <button type="submit" className="primary" disabled={plain && !asTyped(words)}>
-            送到輸入列
+            {!plain && atOnce ? "送出" : "送到輸入列"}
           </button>
         </div>
       </form>
@@ -438,9 +465,9 @@ export function WhiteboardView({ block }: { block: Block }) {
    * Give the drawing (what is selected, or all of it) and a few words to the
    * program in a block: the picture goes on the clipboard and the program is
    * asked to paste it, as the user would by hand; then the words are typed.
-   * Nothing is sent off: Enter is left to the user.
+   * Enter is left to the user unless they asked for it to be pressed.
    */
-  const send = async (target: Block, words: string, region: Region | null) => {
+  const send = async (target: Block, words: string, region: Region | null, atOnce: boolean) => {
     setSending(false);
     const setError = useStore.getState().setError;
     try {
@@ -464,10 +491,15 @@ export function WhiteboardView({ block }: { block: Block }) {
         if (words) await new Promise((done) => window.setTimeout(done, AFTER_PICTURE_MS));
       }
       if (words) await api.sessionWrite(session.id, words);
+      if (atOnce && takesPictures(session.command)) {
+        // Not before the agent has the picture: Enter any sooner would send the words without it.
+        await new Promise((done) => window.setTimeout(done, BEFORE_ENTER_MS));
+        await api.sessionWrite(session.id, ENTER);
+      }
       rememberTarget(block.id, target.id);
       setError(null);
       useStore.getState().setNotice(shrunk ? "選取的範圍很大，圖片已縮小後送出。" : null);
-      setSentTo(target.name);
+      setSentTo(atOnce ? `已送出給 ${target.name}` : `已送到 ${target.name}`);
       window.setTimeout(() => work.current.alive && setSentTo(null), 2400);
     } catch (e) {
       setError(`沒有送達「${target.name}」：${errorMessage(e)}`);
@@ -524,7 +556,7 @@ export function WhiteboardView({ block }: { block: Block }) {
           title="把白板（有選取就只有選取的部分）和一句話送到 agent 的輸入列；不會替你按 Enter"
           onClick={askToSend}
         >
-          {sentTo ? `已送到 ${sentTo}` : "送給 agent"}
+          {sentTo ?? "送給 agent"}
         </button>
         <button className="ghost" onClick={() => void api.boardReveal(block.id).catch(() => {})}>
           在檔案總管顯示
@@ -581,7 +613,7 @@ export function WhiteboardView({ block }: { block: Block }) {
               <SendDialog
                 board={block}
                 draft={draft}
-                onSend={(target, words, region) => void send(target, words, region)}
+                onSend={(target, words, region, atOnce) => void send(target, words, region, atOnce)}
                 onMark={(held) => {
                   setSending(false);
                   setMarking(held);

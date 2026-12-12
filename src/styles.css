@@ -1704,3 +1704,16 @@ button.ghost.is-on {
   font-family: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
   user-select: all;
 }
+
+.send-at-once {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  cursor: pointer;
+}
+
+.send-at-once input {
+  flex: none;
+  width: auto;
+}

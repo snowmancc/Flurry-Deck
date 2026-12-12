@@ -887,6 +887,24 @@ try {
   await until(() => page.locator(".block-header .send-button:has-text('送給 agent')").isVisible(), 5000);
   await sendButton.click();
   check("a new giving starts without the old rectangle", await appears(modal().locator(".send-picture:has-text('選取的圖形')")));
+  // Enter pressed for the user: only when asked for, and after the picture.
+  const atOnce = modal().locator(".send-at-once input");
+  check("Enter is not pressed for the user unless asked", !(await atOnce.isChecked()) && (await modal().locator('button[type="submit"]').innerText()) === "送到輸入列");
+  await modal().locator('.send-target:has(strong:text-is("shell"))').click();
+  check("and cannot be asked for on a command line", (await atOnce.count()) === 0);
+  await modal().locator('.send-target:has(strong:text-is("claude-1"))').click();
+  await atOnce.check();
+  check("asking for it says what will happen", (await modal().locator('button[type="submit"]').innerText()) === "送出" && (await modal().locator("p:has-text('替你按 Enter 送出')").isVisible()));
+  await modal().locator("label.field input").fill("send this now");
+  await shot("15g-send-at-once");
+  await modal().locator('button[type="submit"]').click();
+  await noModal();
+  check("then the words are followed by Enter", await until(async () => /send this now"\s*bytes:"\\r"/.test(await termText(claude)), 8000), (await termText(claude)).slice(-200));
+  check("and the button says it was sent", await appears(page.locator(".block-header .send-button:has-text('已送出給 claude-1')")));
+  await until(() => page.locator(".block-header .send-button:has-text('送給 agent')").isVisible(), 5000);
+  await sendButton.click();
+  check("the choice is kept for next time", await atOnce.isChecked());
+  await atOnce.uncheck();
   await modal().locator(".send-picture button:has-text('框選範圍')").click();
   await appears(page.locator(".region-picker"));
   await page.keyboard.press("Escape");

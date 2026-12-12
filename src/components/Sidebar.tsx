@@ -28,7 +28,7 @@ import { ContextMenu, menuAt, type MenuEntry, type MenuItem, type MenuState } fr
 declare const __APP_VERSION__: string;
 
 /** Each version is named after a kind of snow, in turn: Powder, Rime, Sleet, Graupel, Firn. */
-const CODENAME = "Powder";
+const CODENAME = "Rime";
 
 /** "none": a block without a program, which has no state to show. */
 type BlockState = "permission" | "question" | "error" | "done" | "unread" | "working" | "running" | "ended" | "idle" | "none";

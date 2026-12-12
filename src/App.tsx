@@ -5,13 +5,14 @@ import { AnnotateView } from "./components/AnnotateView";
 import { BlockView } from "./components/BlockView";
 import { Dialogs } from "./components/Dialogs";
 import { Sidebar } from "./components/Sidebar";
-import type { AgentEvent, DirChanges } from "./lib/api";
+import type { AgentEvent, DirChanges, Listed } from "./lib/api";
 import { useAnnotate } from "./lib/annotate";
 import { inbox, isWaiting } from "./lib/attention";
 import { flushBoards } from "./lib/board";
 import { useFocus } from "./lib/focus";
 import { terminalText } from "./lib/terminals";
 import { createProject, createWorkspace, goToNext } from "./state/actions";
+import { useChanges } from "./state/changes";
 import { useDirs } from "./state/dirs";
 import { useSessions } from "./state/sessions";
 import { activeBlock, activeWorkspace, allBlocks, shownBlockIds, useStore } from "./state/store";
@@ -110,10 +111,14 @@ export default function App() {
     const onFocus = () => {
       const shown = activeBlock(useStore.getState().config);
       if (shown) useSessions.getState().attend(shown.id);
+      // What a commit or another program did meanwhile, in case the watching missed it.
+      useChanges.getState().look(shownBlockIds(useStore.getState().config));
     };
     window.addEventListener("focus", onFocus);
     // Other programs changed files in the folder of the directory block on screen.
     const offDir = listen<DirChanges>("dir-changed", (e) => void useDirs.getState().changed(e.payload));
+    // The list of a changes block, on screen or not, changed.
+    const offChanges = listen<Listed>("changes-listed", (e) => useChanges.getState().listed(e.payload));
     // Closing the window ends every program: ask first when any is running.
     const offClose = getCurrentWindow().onCloseRequested(async (e) => {
       const sessions = useSessions.getState().sessions;
@@ -145,9 +150,15 @@ export default function App() {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("focus", onFocus);
       void offDir.then((off) => off());
+      void offChanges.then((off) => off());
       void offClose.then((off) => off());
     };
   }, []);
+
+  // Every changes block is kept up to date, on screen or not.
+  useEffect(() => {
+    if (loaded) useChanges.getState().sync(config);
+  }, [config, loaded]);
 
   // A block that is on screen has no news.
   const shown = shownBlockIds(config).join("|");

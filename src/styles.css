@@ -2000,3 +2000,281 @@ html[data-focus] .sidebar {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-size: 13px;
 }
+
+/* ---- Changes blocks ---- */
+
+.block-count {
+  flex: none;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.block-row.is-active .block-count {
+  background: var(--bg-side);
+}
+
+.change-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  min-width: 220px;
+  max-width: 60%;
+  resize: horizontal;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.change-warning {
+  flex: none;
+  margin: 8px 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  background: var(--bg-raised);
+  font-size: 12px;
+}
+
+.change-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 6px 24px;
+}
+
+.change-group h3 {
+  display: flex;
+  gap: 8px;
+  margin: 10px 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.change-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.change-row:hover {
+  background: var(--bg-hover);
+}
+
+.change-row.is-selected {
+  background: var(--bg-active);
+  color: var(--text-strong);
+}
+
+.change-pick {
+  flex: none;
+  width: auto;
+  margin: 0 2px;
+  padding: 0;
+}
+
+.change-kind {
+  flex: none;
+  width: 3.4em;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.change-kind.kind-added,
+.change-kind.kind-untracked {
+  color: var(--ok);
+}
+
+.change-kind.kind-deleted {
+  color: var(--danger);
+}
+
+.change-kind.kind-renamed {
+  color: var(--accent);
+}
+
+/* Not yet in the repository: where what should not be committed comes in. */
+.change-row.kind-untracked .change-kind {
+  font-weight: 700;
+}
+
+.change-row.kind-untracked {
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.change-row.kind-deleted .change-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.change-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+
+.change-dir {
+  color: var(--muted);
+}
+
+.change-marks {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  align-items: center;
+}
+
+.mark {
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  border: 1px solid var(--line);
+}
+
+.mark.is-new {
+  border-color: var(--accent-strong);
+  color: var(--accent);
+}
+
+.mark.is-sensitive {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.mark.is-large {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.change-size {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.change-lines {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.send-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+
+.send-bar-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.send-bar-line select {
+  flex: 1;
+  min-width: 0;
+}
+
+.send-bar-hint {
+  font-size: 12px;
+}
+
+.diff {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-family: "Cascadia Code", "Cascadia Mono", Consolas, "Microsoft JhengHei UI", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.diff td {
+  padding: 0 8px;
+  vertical-align: top;
+}
+
+.diff-no {
+  width: 1%;
+  min-width: 3em;
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-text {
+  white-space: pre;
+  tab-size: 4;
+}
+
+.diff-sign {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--muted);
+  user-select: none;
+}
+
+.diff-add {
+  background: rgba(98, 210, 160, 0.14);
+}
+
+.diff-add .diff-sign {
+  color: var(--ok);
+}
+
+.diff-del {
+  background: rgba(242, 121, 131, 0.14);
+}
+
+.diff-del .diff-sign {
+  color: var(--danger);
+}
+
+.diff-note td {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.diff-hunk td {
+  padding: 4px 8px;
+  background: var(--bg-raised);
+  color: var(--muted);
+}
+
+/* When everything was last seen; pointed out for a moment when just pressed. */
+.seen-at {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  transition: background-color 600ms, color 600ms;
+}
+
+.seen-at.is-fresh {
+  background: var(--bg-active);
+  color: var(--accent);
+  transition: none;
+}

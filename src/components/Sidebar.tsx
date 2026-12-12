@@ -20,6 +20,7 @@ import {
   toggleProject,
 } from "../state/actions";
 import { activityOf, runningCount, useSessions } from "../state/sessions";
+import { useChanges } from "../state/changes";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
 import { IconChevron, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
 import { useAnnotate } from "../lib/annotate";
@@ -81,6 +82,11 @@ function BlockRow({
   onDragStart: (e: ReactPointerEvent) => void;
 }) {
   const state = useBlockState(block.id, block.kind);
+  /** A changes block says how many files have changed, without being opened. */
+  const changed = useChanges((s) => {
+    const l = s.lists[block.id];
+    return block.kind === "changes" && l?.state === "ok" && l.folder === block.cwd ? l.total : 0;
+  });
   return (
     <div
       className={`block-row state-${state}${active ? " is-active" : ""}${dragged ? " is-dragged" : ""}`}
@@ -96,6 +102,11 @@ function BlockRow({
         </span>
         <span className="block-name">{block.name}</span>
         {state !== "none" && <span className="block-state" title={STATE_LABEL[state]} aria-label={STATE_LABEL[state]} />}
+        {changed > 0 && (
+          <span className="block-count" title={`${changed} 個檔案還沒提交`} aria-label={`${changed} 個檔案還沒提交`}>
+            {changed}
+          </span>
+        )}
       </button>
       <button className="row-action" aria-label={`「${block.name}」的選單`} title="更多" onClick={onMenu}>
         <IconMore />

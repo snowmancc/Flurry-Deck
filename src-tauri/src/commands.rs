@@ -2,7 +2,9 @@
 
 use crate::files::{self, Entry, Preview};
 use crate::board::{self, BoardFile};
-use crate::models::{AppConfig, AppError, AppResult, Pane, SessionInfo, KIND_CLI, KIND_DIRECTORY, KIND_WHITEBOARD};
+use crate::changes::{ChangesState, Listed};
+use crate::git::{self, Diff};
+use crate::models::{AppConfig, AppError, AppResult, Pane, SessionInfo, KIND_CHANGES, KIND_CLI, KIND_DIRECTORY, KIND_WHITEBOARD};
 use crate::pty::{Sessions, Spawn};
 use crate::watch::WatchState;
 use crate::{config, launch};
@@ -39,6 +41,26 @@ impl AppState {
     fn change(&self, f: impl FnOnce(&mut AppConfig) -> AppResult<()>) -> AppResult<AppConfig> {
         self.mutate(f).map(|(config, _)| config)
     }
+
+    /// Where a changes block keeps which files the user has seen.
+    fn seen_file(&self, block_id: &str) -> PathBuf {
+        let dir = self.config_path.parent().map(PathBuf::from).unwrap_or_default();
+        dir.join("changes-seen").join(format!("{block_id}.json"))
+    }
+
+    /// The blocks are gone: so is what was kept for them.
+    fn forget(&self, block_ids: &[String]) {
+        for id in block_ids {
+            if safe_id(id) {
+                let _ = std::fs::remove_file(self.seen_file(id));
+            }
+        }
+    }
+}
+
+/// A block's id, as made here, is safe to name a file with.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 #[derive(Serialize, Clone)]
@@ -74,11 +96,14 @@ pub fn delete_workspace(
     state: State<AppState>,
     sessions: State<Sessions>,
     watching: State<WatchState>,
+    changes: State<ChangesState>,
     id: String,
 ) -> AppResult<AppConfig> {
     let (cfg, gone) = state.mutate(|c| config::delete_workspace(c, &id))?;
     sessions.drop_blocks(&gone);
     watching.drop_blocks(&gone);
+    changes.drop_blocks(&gone);
+    state.forget(&gone);
     Ok(cfg)
 }
 
@@ -109,11 +134,14 @@ pub fn delete_project(
     state: State<AppState>,
     sessions: State<Sessions>,
     watching: State<WatchState>,
+    changes: State<ChangesState>,
     id: String,
 ) -> AppResult<AppConfig> {
     let (cfg, gone) = state.mutate(|c| config::delete_project(c, &id))?;
     sessions.drop_blocks(&gone);
     watching.drop_blocks(&gone);
+    changes.drop_blocks(&gone);
+    state.forget(&gone);
     Ok(cfg)
 }
 
@@ -169,10 +197,13 @@ pub fn delete_block(
     state: State<AppState>,
     sessions: State<Sessions>,
     watching: State<WatchState>,
+    changes: State<ChangesState>,
     id: String,
 ) -> AppResult<AppConfig> {
     let cfg = state.change(|c| config::delete_block(c, &id))?;
     watching.drop_blocks(std::slice::from_ref(&id));
+    changes.drop_blocks(std::slice::from_ref(&id));
+    state.forget(std::slice::from_ref(&id));
     sessions.drop_blocks(&[id]);
     Ok(cfg)
 }
@@ -331,6 +362,17 @@ fn dir_root(state: &State<AppState>, block_id: &str) -> AppResult<PathBuf> {
     Ok(PathBuf::from(block.cwd))
 }
 
+/// The folder of a block whose files can be opened and shown: a directory
+/// block's, or a changes block's.
+fn files_root(state: &State<AppState>, block_id: &str) -> AppResult<PathBuf> {
+    let block = config::block(&state.config.lock().unwrap(), block_id)
+        .ok_or_else(|| AppError::not_found("找不到工作區塊"))?;
+    if block.kind != KIND_DIRECTORY && block.kind != KIND_CHANGES {
+        return Err(AppError::invalid("這個工作區塊沒有檔案"));
+    }
+    Ok(PathBuf::from(block.cwd))
+}
+
 fn text(path: PathBuf) -> String {
     path.to_string_lossy().to_string()
 }
@@ -380,14 +422,14 @@ pub fn entry_delete(state: State<AppState>, block_id: String, path: String) -> A
 /// Open a file or folder with the program the system uses for it.
 #[tauri::command(async)]
 pub fn entry_open(app: AppHandle, state: State<AppState>, block_id: String, path: String) -> AppResult<()> {
-    files::inside(&dir_root(&state, &block_id)?, &PathBuf::from(&path))?;
+    files::inside(&files_root(&state, &block_id)?, &PathBuf::from(&path))?;
     app.opener().open_path(path, None::<&str>).map_err(AppError::io)
 }
 
 /// Show a file or folder in the system's file manager.
 #[tauri::command(async)]
 pub fn entry_reveal(app: AppHandle, state: State<AppState>, block_id: String, path: String) -> AppResult<()> {
-    files::inside(&dir_root(&state, &block_id)?, &PathBuf::from(&path))?;
+    files::inside(&files_root(&state, &block_id)?, &PathBuf::from(&path))?;
     app.opener().reveal_item_in_dir(&path).map_err(AppError::io)
 }
 
@@ -454,6 +496,84 @@ pub fn dir_watch(
 #[tauri::command]
 pub fn dir_unwatch(watching: State<WatchState>, block_id: String) {
     watching.unwatch(&block_id);
+}
+
+// ---- Changes blocks ----
+
+/// The folder of a changes block.
+fn changes_root(state: &State<AppState>, block_id: &str) -> AppResult<PathBuf> {
+    let block = config::block(&state.config.lock().unwrap(), block_id)
+        .ok_or_else(|| AppError::not_found("找不到工作區塊"))?;
+    if block.kind != KIND_CHANGES {
+        return Err(AppError::invalid("這個工作區塊不是變更區塊"));
+    }
+    Ok(PathBuf::from(block.cwd))
+}
+
+/// Keep the block's list up to date, on screen or not; lists arrive as
+/// `changes-listed` events. Asked again for the same folder, it looks again
+/// and returns the last list known.
+#[tauri::command(async)]
+pub fn changes_watch(
+    app: AppHandle,
+    state: State<AppState>,
+    changes: State<ChangesState>,
+    block_id: String,
+) -> AppResult<Option<Listed>> {
+    let folder = changes_root(&state, &block_id)?;
+    Ok(changes.watch(&block_id, &folder, move |listed| {
+        let _ = app.emit("changes-listed", listed);
+    }))
+}
+
+/// Look again now, e.g. when the window is come back to.
+#[tauri::command]
+pub fn changes_look(changes: State<ChangesState>, block_id: String) {
+    changes.look(&block_id);
+}
+
+/// One file's differences; `path` (and `from`, where a renamed file was) as
+/// the list gives them, from the block's folder.
+#[tauri::command(async)]
+pub fn changes_diff(state: State<AppState>, block_id: String, path: String, from: Option<String>) -> AppResult<Diff> {
+    let folder = changes_root(&state, &block_id)?;
+    git::diff(&folder, &path, from.as_deref()).map_err(|p| AppError::new("io", p.message()))
+}
+
+/// What the user had seen when they last said so; null when never.
+#[tauri::command(async)]
+pub fn changes_seen_read(state: State<AppState>, block_id: String) -> AppResult<Option<String>> {
+    changes_root(&state, &block_id)?;
+    if !safe_id(&block_id) {
+        return Err(AppError::invalid("工作區塊的編號不正確"));
+    }
+    match std::fs::read_to_string(state.seen_file(&block_id)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::io(e)),
+    }
+}
+
+/// The most that is kept of what was seen.
+const SEEN_MOST: usize = 4 * 1024 * 1024;
+
+/// Keep what the user has seen: kept with Flurry's settings, not in the project.
+#[tauri::command(async)]
+pub fn changes_seen_write(state: State<AppState>, block_id: String, content: String) -> AppResult<()> {
+    changes_root(&state, &block_id)?;
+    if !safe_id(&block_id) {
+        return Err(AppError::invalid("工作區塊的編號不正確"));
+    }
+    if content.len() > SEEN_MOST || serde_json::from_str::<serde_json::Value>(&content).is_err() {
+        return Err(AppError::invalid("紀錄的內容不正確"));
+    }
+    let file = state.seen_file(&block_id);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(AppError::io)?;
+    }
+    let part = file.with_extension("json.part");
+    std::fs::write(&part, content).map_err(AppError::io)?;
+    std::fs::rename(&part, &file).map_err(AppError::io)
 }
 
 // ---- Whiteboard blocks ----

@@ -101,6 +101,7 @@ const KINDS: Array<{ kind: BlockKind; label: string; hint: string; available: bo
   { kind: "cli", label: "CLI", hint: "終端機，可直接啟動 AI agent", available: true },
   { kind: "directory", label: "目錄", hint: "瀏覽、預覽與管理檔案", available: true },
   { kind: "whiteboard", label: "白板", hint: "畫圖與發想，存成檔案", available: true },
+  { kind: "changes", label: "變更", hint: "還沒提交的變更，提交前檢查", available: true },
   { kind: "split", label: "多視窗", hint: "把畫面分成幾格，同時操作幾個工作區塊", available: true },
   { kind: "windows", label: "監控板", hint: "把工作區塊擺成視窗，只看不操作", available: true },
 ];

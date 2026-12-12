@@ -2,7 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** The kinds of block. */
 /** "windows" is the monitoring board (its word from when it was the only kind that shows other blocks); "split" divides the area into cells. */
-export type BlockKind = "cli" | "directory" | "whiteboard" | "windows" | "split";
+export type BlockKind = "cli" | "directory" | "whiteboard" | "windows" | "split" | "changes";
 
 /** One window on a windows block: which block it shows and where on the surface. */
 export interface Pane {
@@ -101,6 +101,55 @@ export interface DirChanges {
   /** Too much to list: everything shown should be read again. */
   all: boolean;
   paths: string[];
+}
+
+/** One file of a changes block's list. */
+export interface ChangedFile {
+  /** From the block's folder, with forward slashes. */
+  path: string;
+  /** The whole path, as the system writes it. */
+  full: string;
+  /** Renamed: where it was, from the block's folder. */
+  from: string | null;
+  /** "untracked": new, and not yet in the repository. */
+  kind: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  /** Lines added and removed; null when not known (binary, too large). */
+  added: number | null;
+  removed: number | null;
+  binary: boolean;
+  /** Its size now; 0 when deleted. */
+  size: number;
+  /** When it was last changed, in milliseconds since 1970; 0 when deleted. */
+  modified: number;
+}
+
+/** A changes block's list, as it last was. */
+export interface Listed {
+  blockId: string;
+  folder: string;
+  /** "ok", or why there is no list. */
+  state: "ok" | "no-git" | "not-repo" | "unsafe" | "missing" | "timeout" | "error";
+  /** Why, in words; empty when "ok". */
+  message: string;
+  /** At most the first 500. */
+  files: ChangedFile[];
+  /** How many there are, listed or not. */
+  total: number;
+}
+
+export interface DiffLine {
+  kind: "hunk" | "add" | "del" | "same" | "note";
+  text: string;
+  old: number | null;
+  new: number | null;
+}
+
+/** One file's differences: "none" when it no longer differs from the last commit. */
+export interface Diff {
+  kind: "text" | "binary" | "large" | "none";
+  lines: DiffLine[];
+  beforeSize: number | null;
+  afterSize: number | null;
 }
 
 /** A whiteboard's file as it is on disk. */
@@ -222,6 +271,17 @@ export const api = {
   /** Changes then arrive as "dir-changed" events; one folder is watched at a time. */
   dirWatch: (blockId: string) => invoke<void>("dir_watch", { blockId }),
   dirUnwatch: (blockId: string) => invoke<void>("dir_unwatch", { blockId }),
+
+  // Changes blocks.
+  /** Keeps the block's list up to date; lists then arrive as "changes-listed" events. Returns the last known. */
+  changesWatch: (blockId: string) => invoke<Listed | null>("changes_watch", { blockId }),
+  /** Look again now. */
+  changesLook: (blockId: string) => invoke<void>("changes_look", { blockId }),
+  changesDiff: (blockId: string, path: string, from: string | null) =>
+    invoke<Diff>("changes_diff", { blockId, path, from }),
+  /** What was seen when the user last said so, as it was kept; null when never. */
+  changesSeenRead: (blockId: string) => invoke<string | null>("changes_seen_read", { blockId }),
+  changesSeenWrite: (blockId: string, content: string) => invoke<void>("changes_seen_write", { blockId, content }),
 
   // Whiteboard blocks.
   boardRead: (blockId: string) => invoke<BoardFile>("board_read", { blockId }),

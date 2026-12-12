@@ -23,6 +23,24 @@ const gone = join(tmp, "gone");
 const filesDir = join(tmp, "files");
 const scratchDir = join(tmp, "scratch");
 const boardDir = join(tmp, "boards");
+// A repository for the changes block, and a folder in none.
+const repoDir = join(tmp, "repo");
+const gameDir = join(repoDir, "game");
+const plainDir = join(tmp, "plain");
+// Git looks no higher than e2e/tmp: that is inside Flurry's own repository,
+// whose changes must never be what a test sees. Nor are this computer's or
+// this user's git settings read.
+const gitConfig = join(tmp, "gitconfig");
+const gitEnv = { GIT_CEILING_DIRECTORIES: tmp, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
+function git(...args) {
+  const done = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "core.autocrlf=false", ...args], {
+    cwd: repoDir,
+    env: { ...process.env, ...gitEnv },
+    encoding: "utf8",
+  });
+  if (done.status !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`);
+  return done.stdout;
+}
 const scene = (elements) => JSON.stringify({ type: "excalidraw", version: 2, source: "test", elements, appState: {}, files: {} });
 const shape = (id, type, x) => ({ id, type, x, y: 100, width: 120, height: 80 });
 const fakeAgent = join(here, "fake-agent.mjs");
@@ -57,6 +75,16 @@ mkdirSync(scratchDir, { recursive: true });
 mkdirSync(boardDir, { recursive: true });
 writeFileSync(join(boardDir, "existing.excalidraw"), scene([shape("d1", "diamond", 100)]));
 writeFileSync(join(boardDir, "broken.excalidraw"), "this is not a drawing");
+writeFileSync(gitConfig, "");
+mkdirSync(gameDir, { recursive: true });
+mkdirSync(plainDir, { recursive: true });
+writeFileSync(join(gameDir, "player.gd"), "extends Node\nvar speed = 100\n");
+writeFileSync(join(gameDir, "README.md"), "# game\n");
+writeFileSync(join(gameDir, "settings.json"), "{}\n");
+writeFileSync(join(repoDir, "top.txt"), "outside the block's folder\n");
+git("init", "-q");
+git("add", "-A");
+git("commit", "-q", "-m", "first");
 writeFileSync(
   join(filesDir, "README.md"),
   "# 專案說明\n\n- [x] done\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![logo](img/logo.png)\n\n![far](https://example.invalid/far.png)\n\n[notes](docs/notes.txt)\n\n<script>window.__pwned = 1</script>\n\n<img src=x onerror=\"window.__pwned = 2\">\n",
@@ -100,6 +128,7 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
   // The web view's own profile, so a Flurry that is already open is not disturbed.
   WEBVIEW2_USER_DATA_FOLDER: join(tmp, "webview"),
+  ...gitEnv,
 };
 
 // When the tests are themselves run from a terminal inside Flurry, what that
@@ -1334,6 +1363,144 @@ try {
   await until(async () => (await page.locator(".pane").count()) === 3, 6000);
   const deskBefore = JSON.stringify(await deskBlock());
   await openBlock(extra);
+
+  // === A changes block ======================================================
+  {
+    // What the agent did: changed, added, deleted; and something outside the block's folder.
+    writeFileSync(join(gameDir, "player.gd"), "extends Node\nvar speed = 200\n");
+    writeFileSync(join(gameDir, "README.md"), "# game\n\nMove with the stick.\n");
+    rmSync(join(gameDir, "settings.json"));
+    writeFileSync(join(gameDir, "debug.log"), "x".repeat(2048));
+    writeFileSync(join(gameDir, ".env"), "KEY=abc123\n");
+    writeFileSync(join(repoDir, "top.txt"), "changed outside\n");
+    const remembered = () =>
+      page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith("flurry.sendTo.") || k.startsWith("flurry.annotate.") || k === "flurry.sendEnter")
+          .sort()
+          .map((k) => `${k}=${localStorage.getItem(k)}`)
+          .join("|"),
+      );
+    const givingBefore = await remembered();
+
+    await page.locator('.project-head:has-text("Tools")').hover();
+    await page.locator('button[aria-label="在「Tools」新增工作區塊"]').click();
+    await modal().locator('.kind-option:has-text("變更")').click();
+    check("a changes block asks for a folder, not a command or file", (await modal().locator('input[placeholder^="例如 C:"]').count()) === 1 && (await modal().locator("#block-command, #block-file").count()) === 0);
+    await fillBlock({ cwd: gameDir, name: "changes" });
+    await modal().locator('button[type="submit"]').click();
+    await noModal();
+    const changes = await blockId("changes");
+    const changeRow = (path) => page.locator(`.change-row[data-path="${path}"]`);
+    const listedPaths = async () => (await page.locator(".change-row").evaluateAll((rows) => rows.map((r) => r.dataset.path))).join(",");
+    const count = () => row(changes).locator(".block-count").innerText().catch(() => "");
+    check("the changes block was made and is shown", (await blockOf(changes))?.kind === "changes" && (await workspace()).activeBlockId === changes);
+    check("it lists what changed in its folder, by group: documents and settings first", await until(async () => (await listedPaths()) === "README.md,.env,settings.json,player.gd,debug.log", 10000), await listedPaths());
+    check("the groups are in that order", (await page.locator(".change-group").evaluateAll((g) => g.map((x) => x.dataset.group))).join() === "docs,config,code,other");
+    check("what changed outside its folder is not listed", (await changeRow("../top.txt").count()) === 0 && !(await listedPaths()).includes("top.txt"));
+    check("the side list says how many files changed", (await count()) === "5", await count());
+    check("each says how it changed", (await changeRow("settings.json").locator(".change-kind").innerText()) === "刪除" && (await changeRow("debug.log").locator(".change-kind").innerText()) === "未追蹤" && (await changeRow("player.gd").locator(".change-lines").innerText()) === "+1 −1");
+    check("a new file not yet in the repository shows its size", (await changeRow("debug.log").locator(".change-size").innerText()) === "2.0 KB", await changeRow("debug.log").innerText());
+    check("a name that may hold secrets is marked", (await changeRow(".env").locator(".mark.is-sensitive").count()) === 1 && (await changeRow("player.gd").locator(".mark").count()) === 0);
+    check("before anything was seen, nothing is new", (await page.locator(".mark.is-new").count()) === 0);
+
+    await changeRow("player.gd").click();
+    check("a file's differences are shown, lines added and removed apart", await until(async () => (await page.locator(".diff-add .diff-text").allInnerTexts()).some((t) => t.includes("var speed = 200")) && (await page.locator(".diff-del .diff-text").allInnerTexts()).some((t) => t.includes("var speed = 100")), 6000));
+    await shot("22-changes");
+    await changeRow(".env").click();
+    check("a file that may hold secrets is covered at first", await appears(page.locator(".preview .placeholder:has-text('內容先遮住了')")) && (await page.locator(".diff").count()) === 0);
+    await shot("22b-changes-covered");
+    await page.locator(".preview button:has-text('顯示內容')").click();
+    check("and shown when asked", await until(async () => (await page.locator(".diff-add .diff-text").allInnerTexts()).some((t) => t.includes("KEY=abc123")), 6000));
+    await changeRow("README.md").click();
+    await changeRow(".env").click();
+    check("and covered again the next time it is opened", await appears(page.locator(".preview .placeholder:has-text('內容先遮住了')")));
+
+    await changeRow("README.md").click();
+    await until(() => page.locator(".diff-add").first().isVisible(), 6000);
+    writeFileSync(join(gameDir, "README.md"), "# game\n\nMove with the stick.\nJump with A.\n");
+    check("the differences on screen follow the file", await until(async () => (await page.locator(".diff-add .diff-text").allInnerTexts()).some((t) => t.includes("Jump with A.")), 8000));
+
+    await page.locator(".block-header button:has-text('都看過了')").click();
+    const seenFile = join(configDir, "changes-seen", `${changes}.json`);
+    check("seeing everything is kept with Flurry's settings, not in the project", await until(() => existsSync(seenFile), 4000) && !readdirSync(gameDir).some((f) => f.includes("seen")));
+    check("and it says so beside the button, with when", await until(async () => /^已記下 \d\d:\d\d$/.test((await page.locator(".seen-at").innerText()).trim()), 3000) && typeof JSON.parse(readFileSync(seenFile, "utf8")).at === "number", await page.locator(".seen-at").innerText().catch(() => "none"));
+    await sleep(300);
+    writeFileSync(join(gameDir, "player.gd"), "extends Node\nvar speed = 300\n");
+    check("a file changed after that is marked as new, and only that one", await until(async () => (await changeRow("player.gd").locator(".mark.is-new").count()) === 1, 8000) && (await page.locator(".mark.is-new").count()) === 1);
+
+    // Giving paths to an agent: typed into its input, Enter left to the user.
+    await openBlock(claude);
+    await page.locator(".terminal-view").click();
+    await page.keyboard.type("raw");
+    await page.keyboard.press("Enter");
+    await shows(claude, "RAW on");
+    await openBlock(changes);
+    await appears(changeRow("debug.log"));
+    await changeRow("debug.log").locator(".change-pick").check();
+    await changeRow(".env").locator(".change-pick").check();
+    check("choosing files offers to give them to an agent", await appears(page.locator(".send-bar:has-text('已選 2 個檔案')")));
+    await page.locator('.send-bar select[aria-label="送給"]').selectOption(claude);
+    await page.locator('.send-bar input[aria-label="要說的話"]').fill("do-not-commit");
+    await page.locator(".send-bar button[type='submit']").click();
+    const typed = async () => (await termText(claude)).split("RAW on").pop();
+    check("the paths and the words reach the agent's input", await until(async () => {
+      const t = (await typed()).replace(/\s/g, "");
+      return t.includes("debug.log") && t.includes(".env") && t.includes("do-not-commit");
+    }, 8000), await typed());
+    // Escaped backslashes of the paths ("\\repo") are not a line's end, nor where the terminal wraps.
+    check("and nothing is sent off for the user", !/\\r|\\n/.test((await typed()).replace(/\s/g, "").replace(/\\\\/g, "")), await typed());
+    check("it says where they went, and the choice is let go", (await appears(page.locator(".annotate-said:has-text('已送到 claude-1')"))) && (await page.locator(".send-bar").count()) === 0);
+    check("what a whiteboard and a screenshot remember of giving is left as it was", (await remembered()) === givingBefore, `${await remembered()} / ${givingBefore}`);
+    await openBlock(claude);
+    await page.locator(".terminal-view").click();
+    await page.keyboard.press("Control+d");
+    await shows(claude, "RAW off");
+
+    // On a monitoring board it is only looked at.
+    await page.locator('.project-head:has-text("Tools")').hover();
+    await page.locator('button[aria-label="在「Tools」新增工作區塊"]').click();
+    await modal().locator('.kind-option:has-text("監控板")').click();
+    await fillBlock({ name: "watch-changes" });
+    await modal().locator('button[type="submit"]').click();
+    await noModal();
+    const watchBoard = await blockId("watch-changes");
+    await page.locator(".block-header button:has-text('加入區塊')").first().click();
+    await menuItem("加入「changes」").click();
+    const boardPane = pane(changes);
+    check("on a monitoring board its list is shown", await until(async () => (await boardPane.locator(".change-row").count()) === 5, 8000));
+    check("but files cannot be chosen to give, nor everything marked as seen", (await boardPane.locator(".change-pick").count()) === 0 && (await boardPane.locator("button:has-text('都看過了')").count()) === 0);
+    await boardPane.locator('.change-row[data-path="player.gd"]').click();
+    check("its differences can still be looked at", await until(() => boardPane.locator(".diff-add").first().isVisible(), 6000));
+    await shot("22c-changes-board");
+    await row(watchBoard).click({ button: "right" });
+    await menuItem("刪除").click();
+    await modal().locator("button.danger").click();
+    await noModal();
+
+    // Committing changes nothing in the folder: the list empties all the same.
+    await openBlock(changes);
+    git("add", "-A");
+    git("commit", "-q", "-m", "second");
+    check("after a commit the list empties, though the block's folder is a subfolder", await appears(page.locator(".placeholder:has-text('目前是乾淨的')"), 10000));
+    check("and the side list no longer counts any", await until(async () => (await row(changes).locator(".block-count").count()) === 0, 4000));
+    await shot("22d-changes-clean");
+
+    // A folder in no repository says so, and shows nothing of Flurry's own.
+    await page.locator(".block-header button:has-text('設定')").click();
+    await fillBlock({ cwd: plainDir });
+    await modal().locator('button[type="submit"]').click();
+    await noModal();
+    check("a folder in no repository says why there is no list", await appears(page.locator(".placeholder:has-text('不在 Git 版本庫裡')"), 10000));
+    check("the backend gives no differences for a path outside the folder", (await fails("changes_diff", { blockId: changes, path: "../x", from: null })) === "io");
+    check("nor for a block that is not a changes block", (await fails("changes_diff", { blockId: agent, path: "a", from: null })) === "invalid");
+
+    await row(changes).click({ button: "right" });
+    await menuItem("刪除").click();
+    await modal().locator("button.danger").click();
+    await noModal();
+    check("deleting the block deletes what was kept for it", await until(() => !existsSync(seenFile), 4000) && (await blockId("changes")) === undefined);
+  }
 
   // === Deleting ============================================================
   await row(shell).click({ button: "right" });

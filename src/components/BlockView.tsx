@@ -6,6 +6,7 @@ import { Watching } from "../lib/watching";
 import { restartBlock, stopBlock } from "../state/actions";
 import { useSessions } from "../state/sessions";
 import { useStore } from "../state/store";
+import { ChangesView } from "./ChangesView";
 import { DirectoryView } from "./DirectoryView";
 import { KindIcon } from "./icons";
 import { WhiteboardStill } from "./WhiteboardStill";
@@ -54,6 +55,7 @@ export function BlockView({ block }: { block: Block }) {
   /** Where a block is only watched, a whiteboard is a picture of its file. */
   const watching = useContext(Watching);
   if (block.kind === "directory") return <DirectoryView block={block} />;
+  if (block.kind === "changes") return <ChangesView block={block} />;
   if (block.kind === "whiteboard") return watching ? <WhiteboardStill block={block} /> : <WhiteboardView block={block} />;
   if (block.kind === "windows") return <WindowsView block={block} />;
   if (block.kind === "split") return <SplitView block={block} />;

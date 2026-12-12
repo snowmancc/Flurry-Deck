@@ -13,6 +13,8 @@ pub const KIND_WINDOWS: &str = "windows";
 /// The main area divided into cells, each showing another block of the
 /// workspace to be worked in.
 pub const KIND_SPLIT: &str = "split";
+/// A folder's changes not yet committed, as git sees them; only to be read.
+pub const KIND_CHANGES: &str = "changes";
 
 /// One window on a windows block: which block it shows and where.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

@@ -1,8 +1,10 @@
 mod agent;
 mod board;
+mod changes;
 mod commands;
 mod config;
 mod files;
+mod git;
 mod launch;
 mod models;
 mod pty;
@@ -84,6 +86,7 @@ pub fn run() {
             });
             app.manage(pty::Sessions::default());
             app.manage(watch::WatchState::default());
+            app.manage(changes::ChangesState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -124,6 +127,11 @@ pub fn run() {
             commands::link_open,
             commands::dir_watch,
             commands::dir_unwatch,
+            commands::changes_watch,
+            commands::changes_look,
+            commands::changes_diff,
+            commands::changes_seen_read,
+            commands::changes_seen_write,
             commands::board_read,
             commands::board_stat,
             commands::board_write,

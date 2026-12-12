@@ -3,7 +3,7 @@
 use crate::{board, launch};
 use crate::models::{
     AppConfig, AppError, AppResult, Block, Pane, Project, Workspace, KIND_CLI, KIND_DIRECTORY, KIND_WHITEBOARD,
-    KIND_SPLIT, KIND_WINDOWS,
+    KIND_CHANGES, KIND_SPLIT, KIND_WINDOWS,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -301,7 +301,7 @@ fn clean_file(kind: &str, file: &str) -> AppResult<String> {
 
 fn check_kind(kind: &str) -> AppResult<()> {
     match kind {
-        KIND_CLI | KIND_DIRECTORY | KIND_WHITEBOARD | KIND_WINDOWS | KIND_SPLIT => Ok(()),
+        KIND_CLI | KIND_DIRECTORY | KIND_WHITEBOARD | KIND_WINDOWS | KIND_SPLIT | KIND_CHANGES => Ok(()),
         _ => Err(AppError::invalid("未知的工作區塊類型")),
     }
 }

@@ -52,6 +52,14 @@ export const IconWindows = () => (
   </Svg>
 );
 
+/** A page with a line added and a line taken away. */
+export const IconChanges = () => (
+  <Svg>
+    <path d="M4.25 1.75h4.5l3 3v8a1.5 1.5 0 0 1-1.5 1.5h-6a1.5 1.5 0 0 1-1.5-1.5v-9.5a1.5 1.5 0 0 1 1.5-1.5Z" />
+    <path d="M7.5 5.25v3.5M5.75 7h3.5M5.75 11h3.5" />
+  </Svg>
+);
+
 /** Out to the full view: a corner with an arrow leaving it. */
 export const IconExpand = () => (
   <Svg width="12" height="12">
@@ -102,5 +110,6 @@ export function KindIcon({ kind }: { kind: string }) {
   if (kind === "whiteboard") return <IconBoard />;
   if (kind === "windows") return <IconWindows />;
   if (kind === "split") return <IconSplit />;
+  if (kind === "changes") return <IconChanges />;
   return <IconTerminal />;
 }

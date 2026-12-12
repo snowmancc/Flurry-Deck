@@ -5,13 +5,22 @@ export interface MenuItem {
   label: string;
   danger?: boolean;
   disabled?: boolean;
+  /** One of a set of choices: whether it is the one in force. Menus with choices keep a column for the mark. */
+  checked?: boolean;
+  /** A few words at the far side, such as how the thing is doing. */
+  note?: string;
+  /** The note is something to look at, not just a fact. */
+  noteNew?: boolean;
   onSelect: () => void;
 }
+
+/** A line between groups of items, or a few words over a group. */
+export type MenuEntry = MenuItem | { separator: true } | { heading: string };
 
 export interface MenuState {
   x: number;
   y: number;
-  items: MenuItem[];
+  items: MenuEntry[];
 }
 
 export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
@@ -44,28 +53,45 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     };
   }, [onClose]);
 
+  const marks = menu.items.some((item) => "checked" in item && item.checked !== undefined);
+
   return (
     <div ref={ref} className="menu" role="menu" style={pos}>
-      {menu.items.map((item) => (
-        <button
-          key={item.label}
-          role="menuitem"
-          className={item.danger ? "menu-danger" : undefined}
-          disabled={item.disabled}
-          onClick={() => {
-            onClose();
-            item.onSelect();
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
+      {menu.items.map((item, i) =>
+        "separator" in item ? (
+          <div key={i} className="menu-separator" role="separator" />
+        ) : "heading" in item ? (
+          <div key={i} className="menu-heading" title={item.heading}>
+            {item.heading}
+          </div>
+        ) : (
+          <button
+            key={i}
+            role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={item.checked}
+            className={item.danger ? "menu-danger" : undefined}
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {marks && (
+              <span className="menu-mark" aria-hidden="true">
+                {item.checked ? "✓" : ""}
+              </span>
+            )}
+            <span className="menu-label">{item.label}</span>
+            {item.note && <span className={`menu-note${item.noteNew ? " is-new" : ""}`}>{item.note}</span>}
+          </button>
+        ),
+      )}
     </div>
   );
 }
 
 /** Where a menu for this click goes: under a button, or at the pointer of a right-click. */
-export function menuAt(e: MouseEvent, items: MenuItem[]): MenuState {
+export function menuAt(e: MouseEvent, items: MenuEntry[]): MenuState {
   e.preventDefault();
   e.stopPropagation();
   const anchored = e.type === "click";

@@ -5,6 +5,7 @@
 //   quit       ends with code 3
 //   delayquit  ends with code 4 after 1.2 s
 //   resume     says how to go on with the conversation, as Claude Code does, and ends
+//   raw        from now on says exactly what it is given, key by key, until Ctrl+D
 //   hook E {…} runs the hook Flurry gave for event E, as Claude Code would, with these details
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -25,7 +26,16 @@ function runHook(text) {
 }
 
 let line = "";
+let raw = false;
 process.stdin.on("data", (chunk) => {
+  if (raw) {
+    if (chunk.toString() === "\x04") {
+      raw = false;
+      process.stdin.setRawMode(false);
+      return process.stdout.write("RAW off\n");
+    }
+    return process.stdout.write(`bytes:${JSON.stringify(chunk.toString())}\n`);
+  }
   for (const ch of chunk.toString()) {
     if (ch !== "\r" && ch !== "\n") {
       line += ch;
@@ -34,6 +44,12 @@ process.stdin.on("data", (chunk) => {
     const text = line.trim();
     line = "";
     if (text === "quit") process.exit(3);
+    else if (text === "raw") {
+      raw = true;
+      process.stdin.setRawMode(true);
+      process.stdout.write("RAW on\n");
+      return;
+    }
     else if (text.startsWith("hook ") && settings) runHook(text);
     else if (text === "resume") {
       process.stdout.write("\nResume this session with:\nclaude --resume 0a1b2c3d-1111-2222-3333-444455556666\n", () => process.exit(0));

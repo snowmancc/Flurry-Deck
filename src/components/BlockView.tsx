@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Block } from "../lib/api";
 import { commandLabel } from "../lib/presets";
 import { focusTerminal, mountTerminal } from "../lib/terminals";
@@ -21,6 +21,33 @@ function TerminalView({ blockId }: { blockId: string }) {
 }
 
 /** `still`: shown where a drawing cannot be worked on, so a whiteboard is a picture of its file. */
+/**
+ * How the last conversation is gone on with, written out as the agent itself
+ * says it when it ends: to be read, or copied and run anywhere.
+ */
+function ResumeLine({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    void navigator.clipboard.writeText(command).then(
+      () => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      },
+      () => {},
+    );
+  return (
+    <div className="resume-line">
+      <span className="muted">接續上次對話的指令：</span>
+      <div>
+        <code>{command}</code>
+        <button className="ghost" onClick={copy}>
+          {copied ? "已複製" : "複製"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function BlockView({ block, still = false }: { block: Block; still?: boolean }) {
   if (block.kind === "directory") return <DirectoryView block={block} />;
   if (block.kind === "whiteboard") return still ? <WhiteboardStill block={block} /> : <WhiteboardView block={block} />;
@@ -131,6 +158,7 @@ function CliView({ block }: { block: Block }) {
             </button>
             <button onClick={() => openBlockDialog({ block })}>設定</button>
           </div>
+          {block.resume && <ResumeLine command={block.resume} />}
         </div>
       ) : (
         <TerminalView key={block.id} blockId={block.id} />

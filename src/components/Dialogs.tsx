@@ -7,7 +7,7 @@ import { useSessions } from "../state/sessions";
 import { useStore, type BlockRequest, type ConfirmRequest, type NameRequest } from "../state/store";
 import { KindIcon } from "./icons";
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

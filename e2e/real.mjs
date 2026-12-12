@@ -99,6 +99,11 @@ const env = {
   WEBVIEW2_USER_DATA_FOLDER: join(tmp, "webview"),
 };
 
+// When the tests are themselves run from a terminal inside Flurry, what that
+// Flurry told its programs is not passed on: the app under test would take
+// itself for a hook of the other and end at once.
+for (const key of Object.keys(env)) if (/^FLURRY_(HOOK_DIR|BLOCK_ID|SESSION_ID)$/i.test(key)) delete env[key];
+
 let app = null;
 let browser = null;
 let page = null;
@@ -425,6 +430,9 @@ try {
   check("the switcher shows there is news elsewhere", await appears(page.locator(".workspace-switcher .dot-unread")));
   await page.click(".workspace-switcher");
   check("the menu says which workspace has it", await appears(page.locator(".menu button:has-text('Second Space'):has-text('有新動靜')")));
+  check("choosing a workspace is kept apart from changing the one chosen", (await page.locator(".menu .menu-separator").count()) === 2 && (await page.locator(".menu .menu-heading").allTextContents()).join("|").startsWith("切換 workspace|目前："));
+  check("the one in force is marked", (await page.locator('.menu button[aria-checked="true"]').count()) === 1);
+  await shot("08b-workspace-menu");
   await page.locator(".menu button:has-text('Second Space')").click();
   check("switching back returns to the block last shown", await until(async () => (await workspace()).activeBlockId === extra, 5000));
   check("and its terminal is as it was", (await termText(extra)).includes("FAKE-AGENT ready"));
@@ -830,6 +838,70 @@ try {
   await say('hook Stop {"last_assistant_message":"Second turn done."}');
   await hasState(claude, "done");
 
+  // === A drawing given to an agent ==========================================
+  // The stand-in says exactly what reaches it; the clipboard is still the test's own.
+  const sendButton = page.locator(".block-header .send-button");
+  await say("raw");
+  check("the stand-in listens key by key", await shows(claude, "RAW on"));
+  await openBlock(ideas);
+  await canvasUp();
+  const copiedBefore = await page.evaluate(() => window.__copied.length);
+  await sendButton.click();
+  check("giving a drawing asks whom to", await appears(modal().locator(".send-targets")));
+  const offered = await modal().locator(".send-target strong").allTextContents();
+  const running = (await invoke("session_list")).filter((s) => s.running).map((s) => s.blockId);
+  const here = (await workspace()).projects.flatMap((p) => p.blocks).filter((b) => b.kind === "cli" && running.includes(b.id)).map((b) => b.name);
+  check("only this workspace's running CLI blocks are offered", offered.length > 1 && offered.join() === here.join(), `${offered} / ${here}`);
+  await modal().locator('.send-target:has(strong:text-is("shell"))').click();
+  check("a command line is said to get the words only", await appears(modal().locator(".notice:has-text('不是 Claude Code')")));
+  check("and needs words to be given anything", await modal().locator('button[type="submit"]').isDisabled());
+  await modal().locator('.send-target:has(strong:text-is("claude-1"))').click();
+  await modal().locator("label.field input").fill("照這張圖實作 enemy.gd");
+  await shot("15e-send-to-agent");
+  await modal().locator('button[type="submit"]').click();
+  await noModal();
+  check("the button says where it went", await appears(page.locator(".block-header .send-button:has-text('已送到 claude-1')")));
+  check("the picture goes on the clipboard", await until(async () => (await page.evaluate(() => window.__copied.length)) === copiedBefore + 1 && (await pngSize()) > 500, 8000));
+  check("the agent is asked to paste it, then given the words", await until(async () => /bytes:"\\u001bv"[\s\S]*照這張圖實作 enemy\.gd/.test(await termText(claude)), 8000), (await termText(claude)).slice(-300));
+  check("and nothing is sent off for the user", !/\\r|\\n/.test((await termText(claude)).split("RAW on").pop()));
+  check("the drawing stays on screen", await page.locator(".whiteboard .excalidraw canvas").first().isVisible());
+  await until(() => page.locator(".block-header .send-button:has-text('送給 agent')").isVisible(), 5000);
+  await sendButton.click();
+  check("the one it went to is offered first next time", await modal().locator('.send-target.is-chosen:has(strong:text-is("claude-1"))').isVisible());
+  // A rectangle marked on the drawing instead of what is selected.
+  await modal().locator("label.field input").fill("only this part");
+  await modal().locator(".send-picture button:has-text('框選範圍')").click();
+  check("marking a rectangle to give leaves the dialog for the drawing", (await appears(page.locator(".region-picker .region-hint:has-text('送給 agent')"))) && (await modal().count()) === 0);
+  const area = await page.locator(".whiteboard").boundingBox();
+  await page.mouse.move(area.x + area.width / 2 - 300, area.y + area.height / 2 - 60);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width / 2 - 100, area.y + area.height / 2 + 90, { steps: 6 });
+  await page.mouse.up();
+  check("and comes back with the rectangle and what was filled in", (await appears(modal().locator(".send-picture:has-text('框選的範圍（200 × 150）')"))) && (await modal().locator("label.field input").inputValue()) === "only this part" && (await modal().locator('.send-target.is-chosen:has(strong:text-is("claude-1"))').isVisible()));
+  await shot("15f-send-region");
+  const copiedThen = await page.evaluate(() => window.__copied.length);
+  await modal().locator('button[type="submit"]').click();
+  await noModal();
+  check("only the rectangle is given", await until(async () => (await page.evaluate(() => window.__copied.length)) === copiedThen + 1 && (await page.evaluate(() => window.__copied.at(-1).width)) === 400 && (await page.evaluate(() => window.__copied.at(-1).height)) === 300, 8000), JSON.stringify(await page.evaluate(() => window.__copied.at(-1))));
+  check("with its words", await shows(claude, "only this part", 8000));
+  await until(() => page.locator(".block-header .send-button:has-text('送給 agent')").isVisible(), 5000);
+  await sendButton.click();
+  check("a new giving starts without the old rectangle", await appears(modal().locator(".send-picture:has-text('選取的圖形')")));
+  await modal().locator(".send-picture button:has-text('框選範圍')").click();
+  await appears(page.locator(".region-picker"));
+  await page.keyboard.press("Escape");
+  check("Esc while marking goes back to the dialog", await appears(modal().locator(".send-picture:has-text('選取的圖形')")));
+  await page.keyboard.press("Escape");
+  await noModal();
+  await openBlock(claude);
+  await page.locator(".terminal-view").click();
+  await page.keyboard.press("Control+d");
+  check("the stand-in listens by the line again", await shows(claude, "RAW off"));
+  // As it was left before: the command line on screen, the agent's turn done and not yet looked at.
+  await openBlock(shell);
+  await say('hook Stop {"last_assistant_message":"Second turn done."}');
+  await hasState(claude, "done");
+
   const dpr = await page.evaluate(() => window.devicePixelRatio);
   // === A windows block =======================================================
   const sessionsThen = (await invoke("session_list")).length;
@@ -1054,7 +1126,18 @@ try {
   await shot("09-restarted");
   await openBlock(agent);
   await notStarted();
+  // How to go on with its last conversation is written out, to read or copy.
+  const resumeKept = (await blockOf(agent)).resume;
+  check("a block not started shows the command that goes on with its last conversation", /^claude --resume [0-9a-f-]{36}$/.test(resumeKept) && (await page.locator(".resume-line code").innerText()) === resumeKept, resumeKept);
+  await page.evaluate(() => {
+    window.__copiedText = [];
+    navigator.clipboard.writeText = async (text) => void window.__copiedText.push(text);
+  });
+  await page.locator(".resume-line button").click();
+  check("and copies it when asked", await until(async () => (await page.evaluate(() => window.__copiedText.join())) === resumeKept, 3000) && (await appears(page.locator(".resume-line button:has-text('已複製')"))));
+  await shot("09b-resume-line");
   await openBlock(extra);
+  check("a block shows it only when it has such a conversation", (await notStarted()) && Boolean((await blockOf(extra)).resume) === ((await page.locator(".resume-line").count()) === 1));
   await sleep(1200);
   check("nor by going from block to block", (await invoke("session_list")).length === 0);
   await startShown();

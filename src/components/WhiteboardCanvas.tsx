@@ -13,9 +13,15 @@ interface Props {
   onReady: (
     canvas: ExcalidrawImperativeAPI,
     serialize: () => string,
-    toImage: () => Promise<Blob | null>,
+    toImage: (fitted?: boolean) => Promise<Picture | null>,
     toRegion: (region: Region) => Promise<Blob | null>,
   ) => void;
+}
+
+/** A picture of the drawing; `shrunk` when it was too large to be made at its own size. */
+export interface Picture {
+  image: Blob;
+  shrunk: boolean;
 }
 
 /** A rectangle of the window, in the pointer's own measure. */
@@ -26,8 +32,10 @@ export interface Region {
   height: number;
 }
 
-/** The longest side a picture of a region may have, in pixels. */
+/** The longest side a picture of a region, or one that is to be fitted, may have, in pixels. */
 const REGION_MOST = 4096;
+/** The ground left around a picture of the drawing. */
+const PADDING = 24;
 
 /**
  * What of the drawing lies in a rectangle marked on screen, as a PNG: drawn
@@ -69,19 +77,24 @@ async function regionImage(canvas: ExcalidrawImperativeAPI, region: Region): Pro
  * Always on the drawing's own light ground, which reads best elsewhere.
  * Null when there is nothing to show.
  */
-async function drawingImage(canvas: ExcalidrawImperativeAPI): Promise<Blob | null> {
+async function drawingImage(canvas: ExcalidrawImperativeAPI, fitted: boolean): Promise<Picture | null> {
   const all = canvas.getSceneElements();
   const state = canvas.getAppState();
   const chosen = all.filter((e) => state.selectedElementIds[e.id]);
   const elements = chosen.length > 0 ? chosen : all;
   if (elements.length === 0) return null;
-  return exportToBlob({
+  const [minX, minY, maxX, maxY] = getCommonBounds(elements);
+  // Only a picture that is to be fitted is made smaller, and only when it is too large.
+  const shrunk = fitted && Math.max(maxX - minX, maxY - minY) + 2 * PADDING > REGION_MOST;
+  const image = await exportToBlob({
     elements,
     appState: { ...state, exportBackground: true, exportWithDarkMode: false, exportEmbedScene: false },
     files: canvas.getFiles(),
     mimeType: "image/png",
-    exportPadding: 24,
+    exportPadding: PADDING,
+    ...(shrunk ? { maxWidthOrHeight: REGION_MOST } : {}),
   });
+  return { image, shrunk };
 }
 
 /** A saved drawing as a picture that fits whatever holds it; null when nothing is drawn. */
@@ -114,7 +127,7 @@ export default function WhiteboardCanvas({ initial, onChanged, onReady }: Props)
     ready.current(
       canvas,
       () => serializeAsJSON(canvas.getSceneElements(), canvas.getAppState(), canvas.getFiles(), "local"),
-      () => drawingImage(canvas),
+      (fitted = false) => drawingImage(canvas, fitted),
       (region) => regionImage(canvas, region),
     );
   }, [canvas]);

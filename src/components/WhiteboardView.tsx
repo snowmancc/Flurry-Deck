@@ -1,10 +1,16 @@
 /** A whiteboard block: a drawing kept in a file, saved as it is changed. */
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { api, errorMessage, isAppError, type Block } from "../lib/api";
 import { parseScene, registerFlush } from "../lib/board";
-import { allBlocks, useStore } from "../state/store";
-import type { Region } from "./WhiteboardCanvas";
+import { AGENT_LABEL } from "../lib/attention";
+import { commandLabel } from "../lib/presets";
+import { AFTER_PICTURE_MS, asTyped, lastTarget, PASTE_PICTURE, rememberTarget, takesPictures, WORDS_MOST } from "../lib/send";
+import { useSessions } from "../state/sessions";
+import { activeWorkspace, allBlocks, useStore } from "../state/store";
+import { Modal } from "./Dialogs";
+import type { Picture, Region } from "./WhiteboardCanvas";
 import { KindIcon } from "./icons";
 
 // The drawing component is large: it is fetched when a whiteboard is first shown.
@@ -14,7 +20,7 @@ const Canvas = lazy(() => import("./WhiteboardCanvas"));
  * Over the drawing while a rectangle to copy is marked: drag to mark it, let
  * go to take it; Esc, or a click without dragging, gives it up.
  */
-function RegionPicker({ onDone }: { onDone: (region: Region | null) => void }) {
+function RegionPicker({ hint, onDone }: { hint: string; onDone: (region: Region | null) => void }) {
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const holder = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -58,9 +64,132 @@ function RegionPicker({ onDone }: { onDone: (region: Region | null) => void }) {
           }}
         />
       ) : (
-        <p className="region-hint">拖曳出要複製的範圍，Esc 取消</p>
+        <p className="region-hint">{hint}</p>
       )}
     </div>
+  );
+}
+
+/** What is filled in when a drawing is given to an agent. */
+interface SendDraft {
+  chosen: string | null;
+  words: string;
+  /** A rectangle marked on the drawing to give instead of what is selected. */
+  region: Region | null;
+}
+
+const NO_DRAFT: SendDraft = { chosen: null, words: "", region: null };
+
+/**
+ * Whom to give the drawing to, and what to say with it. Only the CLI blocks of
+ * this workspace whose program is running are offered.
+ */
+function SendDialog({
+  board,
+  draft,
+  onSend,
+  onMark,
+  onClose,
+}: {
+  board: Block;
+  /** What was already filled in, when the dialog comes back from marking a rectangle. */
+  draft: SendDraft;
+  onSend: (target: Block, words: string, region: Region | null) => void;
+  /** Leave the dialog to mark a rectangle on the drawing, keeping what is filled in. */
+  onMark: (draft: SendDraft) => void;
+  onClose: () => void;
+}) {
+  const config = useStore((s) => s.config);
+  const sessions = useSessions((s) => s.sessions);
+  const agents = useSessions((s) => s.agents);
+  const targets = (activeWorkspace(config)?.projects ?? [])
+    .flatMap((p) => p.blocks)
+    .filter((b) => b.kind === "cli" && sessions[b.id]?.running);
+  const [chosen, setChosen] = useState(() => draft.chosen ?? lastTarget(board.id));
+  const [words, setWords] = useState(draft.words);
+  const [region, setRegion] = useState(draft.region);
+  const target = targets.find((b) => b.id === chosen) ?? targets[0];
+  const plain = target ? !takesPictures(sessions[target.id]?.command ?? "") : false;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!target || (plain && !asTyped(words))) return;
+    onSend(target, asTyped(words), plain ? null : region);
+  };
+
+  if (!target) {
+    return (
+      <Modal title="送給 agent" onClose={onClose}>
+        <p>這個 workspace 沒有執行中的 CLI 區塊。</p>
+        <p className="muted">先啟動要收圖的 agent，再回來送。</p>
+        <div className="modal-actions">
+          <button type="button" className="primary" onClick={onClose}>
+            知道了
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+  return (
+    <Modal title="送給 agent" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="field">
+          <span>送給</span>
+          <div className="send-targets" role="radiogroup" aria-label="送給">
+            {targets.map((b) => (
+              <label key={b.id} className={`send-target${b.id === target.id ? " is-chosen" : ""}`}>
+                <input type="radio" name="send-target" checked={b.id === target.id} onChange={() => setChosen(b.id)} />
+                <strong>{b.name}</strong>
+                <span className="muted">
+                  {commandLabel(sessions[b.id]?.command ?? "")}
+                  {agents[b.id] ? `・${AGENT_LABEL[agents[b.id].state]}` : ""}
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+        {!plain && (
+          <div className="field">
+            <span>圖片</span>
+            <div className="send-picture">
+              <span>{region ? `框選的範圍（${Math.round(region.width)} × ${Math.round(region.height)}）` : "選取的圖形；沒有選取就是整張白板"}</span>
+              <button type="button" onClick={() => onMark({ chosen: target.id, words, region })}>
+                {region ? "重新框選…" : "框選範圍…"}
+              </button>
+              {region && (
+                <button type="button" onClick={() => setRegion(null)}>
+                  不框選
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <label className="field">
+          <span>要說的話{plain ? "" : "（可不填）"}</span>
+          <input
+            autoFocus
+            value={words}
+            maxLength={WORDS_MOST}
+            spellCheck={false}
+            placeholder="例如：照這張圖實作，用列舉狀態機"
+            onChange={(e) => setWords(e.target.value)}
+          />
+        </label>
+        <p className={plain ? "notice" : "muted"}>
+          {plain
+            ? `「${target.name}」不是 Claude Code，圖片對它沒有意義：只會把這句話打進去，不貼圖片。`
+            : "圖片會放進剪貼簿，再貼到它的輸入列，接著打上這句話。不會替你按 Enter。"}
+        </p>
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>
+            取消
+          </button>
+          <button type="submit" className="primary" disabled={plain && !asTyped(words)}>
+            送到輸入列
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -94,6 +223,13 @@ export function WhiteboardView({ block }: { block: Block }) {
   const [copied, setCopied] = useState(false);
   /** A rectangle to copy is being marked on the drawing. */
   const [picking, setPicking] = useState(false);
+  /** Whom the drawing is given to is being asked. */
+  const [sending, setSending] = useState(false);
+  /** What the dialog holds while a rectangle to give is marked; null when none is being marked. */
+  const [marking, setMarking] = useState<SendDraft | null>(null);
+  const [draft, setDraft] = useState<SendDraft>(NO_DRAFT);
+  /** The name of the block the drawing was just given to. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
   /** What changes without the screen needing to follow. */
   const work = useRef({
@@ -112,7 +248,7 @@ export function WhiteboardView({ block }: { block: Block }) {
     canvas: null as ExcalidrawImperativeAPI | null,
     /** Turns the drawing on screen into the text of its file; set once the component is there. */
     serialize: null as (() => string) | null,
-    toImage: null as (() => Promise<Blob | null>) | null,
+    toImage: null as ((fitted?: boolean) => Promise<Picture | null>) | null,
     toRegion: null as ((region: Region) => Promise<Blob | null>) | null,
     alive: true,
   });
@@ -272,7 +408,7 @@ export function WhiteboardView({ block }: { block: Block }) {
   /** Put the drawing, or the rectangle marked on it, on the clipboard as a picture, e.g. to paste to an agent. */
   const copyImage = async (region?: Region) => {
     try {
-      const image = region ? await work.current.toRegion?.(region) : await work.current.toImage?.();
+      const image = region ? await work.current.toRegion?.(region) : (await work.current.toImage?.())?.image;
       if (!image) {
         useStore.getState().setError("白板上還沒有東西可以複製。");
         return;
@@ -283,6 +419,58 @@ export function WhiteboardView({ block }: { block: Block }) {
       window.setTimeout(() => work.current.alive && setCopied(false), 1600);
     } catch (e) {
       useStore.getState().setError(`無法複製圖片：${errorMessage(e)}`);
+    }
+  };
+
+  /** Ask whom to give the drawing to; said at once when there is nothing to give. */
+  const askToSend = () => {
+    if ((work.current.canvas?.getSceneElements().length ?? 0) === 0) {
+      useStore.getState().setError("白板上還沒有東西可以送。");
+      return;
+    }
+    useStore.getState().setError(null);
+    setPicking(false);
+    setDraft(NO_DRAFT);
+    setSending(true);
+  };
+
+  /**
+   * Give the drawing (what is selected, or all of it) and a few words to the
+   * program in a block: the picture goes on the clipboard and the program is
+   * asked to paste it, as the user would by hand; then the words are typed.
+   * Nothing is sent off: Enter is left to the user.
+   */
+  const send = async (target: Block, words: string, region: Region | null) => {
+    setSending(false);
+    const setError = useStore.getState().setError;
+    try {
+      const session = useSessions.getState().sessions[target.id];
+      if (!session?.running) {
+        setError(`「${target.name}」已經結束，沒有送達。`);
+        return;
+      }
+      let shrunk = false;
+      if (takesPictures(session.command)) {
+        const marked = region ? await work.current.toRegion?.(region) : null;
+        const picture = marked ? { image: marked, shrunk: false } : await work.current.toImage?.(true);
+        if (!picture) {
+          setError("白板上還沒有東西可以送。");
+          return;
+        }
+        shrunk = picture.shrunk;
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": picture.image })]);
+        await api.sessionWrite(session.id, PASTE_PICTURE);
+        // The program reads the clipboard itself: the words follow once it has had the time.
+        if (words) await new Promise((done) => window.setTimeout(done, AFTER_PICTURE_MS));
+      }
+      if (words) await api.sessionWrite(session.id, words);
+      rememberTarget(block.id, target.id);
+      setError(null);
+      useStore.getState().setNotice(shrunk ? "選取的範圍很大，圖片已縮小後送出。" : null);
+      setSentTo(target.name);
+      window.setTimeout(() => work.current.alive && setSentTo(null), 2400);
+    } catch (e) {
+      setError(`沒有送達「${target.name}」：${errorMessage(e)}`);
     }
   };
 
@@ -329,6 +517,14 @@ export function WhiteboardView({ block }: { block: Block }) {
           onClick={() => setPicking(!picking)}
         >
           框選複製
+        </button>
+        <button
+          className="ghost send-button"
+          disabled={phase.type !== "ready"}
+          title="把白板（有選取就只有選取的部分）和一句話送到 agent 的輸入列；不會替你按 Enter"
+          onClick={askToSend}
+        >
+          {sentTo ? `已送到 ${sentTo}` : "送給 agent"}
         </button>
         <button className="ghost" onClick={() => void api.boardReveal(block.id).catch(() => {})}>
           在檔案總管顯示
@@ -379,8 +575,35 @@ export function WhiteboardView({ block }: { block: Block }) {
               }}
             />
           </Suspense>
+          {/* Outside the drawing: a window on a windows block is not where the whole screen is measured from. */}
+          {sending &&
+            createPortal(
+              <SendDialog
+                board={block}
+                draft={draft}
+                onSend={(target, words, region) => void send(target, words, region)}
+                onMark={(held) => {
+                  setSending(false);
+                  setMarking(held);
+                }}
+                onClose={() => setSending(false)}
+              />,
+              document.body,
+            )}
+          {marking && (
+            <RegionPicker
+              hint="拖曳出要送給 agent 的範圍，Esc 回到上一步"
+              onDone={(region) => {
+                // Back to the dialog either way: with the new rectangle, or as it was.
+                setDraft({ ...marking, region: region ?? marking.region });
+                setMarking(null);
+                setSending(true);
+              }}
+            />
+          )}
           {picking && (
             <RegionPicker
+              hint="拖曳出要複製的範圍，Esc 取消"
               onDone={(region) => {
                 setPicking(false);
                 if (region) void copyImage(region);

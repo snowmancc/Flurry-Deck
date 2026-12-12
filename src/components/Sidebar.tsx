@@ -22,7 +22,7 @@ import {
 import { activityOf, runningCount, useSessions } from "../state/sessions";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
 import { IconChevron, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
-import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./Menu";
+import { ContextMenu, menuAt, type MenuEntry, type MenuItem, type MenuState } from "./Menu";
 
 declare const __APP_VERSION__: string;
 
@@ -146,31 +146,39 @@ export function Sidebar() {
   /** Every block, in any workspace, that needs the user. */
   const waiting = inbox(agents, config.workspaces.flatMap((w) => blocksOf(w)).map((b) => b.id));
 
-  const showMenu = (e: MouseEvent, items: MenuItem[]) => setMenu(menuAt(e, items));
+  const showMenu = (e: MouseEvent, items: MenuEntry[]) => setMenu(menuAt(e, items));
 
   const themeMenu = (e: MouseEvent) =>
     showMenu(
       e,
       (["dark", "light", "system"] as ThemeChoice[]).map((c) => ({
-        label: `${c === choice ? "✓ " : "　"}${THEME_LABELS[c]}`,
+        label: THEME_LABELS[c],
+        checked: c === choice,
         onSelect: () => useTheme.getState().choose(c),
       })),
     );
 
   const workspaceMenu = (e: MouseEvent) => {
-    const items: MenuItem[] = config.workspaces.map((w) => {
+    // Choosing one, and changing the one chosen, are kept apart.
+    const items: MenuEntry[] = config.workspaces.map((w) => {
       const ids = blocksOf(w).map((b) => b.id);
       const running = runningCount(sessions, ids);
       const news = ids.some((id) => activityOf(activity, id).unread);
       return {
-        label: `${w.id === ws?.id ? "✓ " : "　"}${w.name}${news ? "　● 有新動靜" : running > 0 ? `　（${running} 個執行中）` : ""}`,
+        label: w.name,
+        checked: w.id === ws?.id,
+        note: news ? "● 有新動靜" : running > 0 ? `${running} 個執行中` : undefined,
+        noteNew: news,
         onSelect: () => void switchWorkspace(w.id),
       };
     });
+    if (items.length > 0) items.unshift({ heading: "切換 workspace" });
+    if (items.length > 0) items.push({ separator: true });
     items.push({ label: "新增 workspace…", onSelect: () => void createWorkspace() });
     if (ws) {
-      items.push({ label: `重新命名「${ws.name}」…`, onSelect: () => void renameWorkspace(ws) });
-      items.push({ label: `刪除「${ws.name}」…`, danger: true, onSelect: () => void deleteWorkspace(ws) });
+      items.push({ separator: true }, { heading: `目前：${ws.name}` });
+      items.push({ label: "重新命名…", onSelect: () => void renameWorkspace(ws) });
+      items.push({ label: "刪除…", danger: true, onSelect: () => void deleteWorkspace(ws) });
     }
     showMenu(e, items);
   };

@@ -88,6 +88,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_startup,
+            commands::clipboard_picture,
             commands::create_workspace,
             commands::rename_workspace,
             commands::delete_workspace,

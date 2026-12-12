@@ -215,6 +215,8 @@ export const api = {
   /** With the program the system uses for it. */
   entryOpen: (blockId: string, path: string) => invoke<void>("entry_open", { blockId, path }),
   entryReveal: (blockId: string, path: string) => invoke<void>("entry_reveal", { blockId, path }),
+  /** The picture on the clipboard: width, height, then its points; empty when there is none. */
+  clipboardPicture: () => invoke<ArrayBuffer>("clipboard_picture"),
   /** Web and mail links only. */
   linkOpen: (url: string) => invoke<void>("link_open", { url }),
   /** Changes then arrive as "dir-changed" events; one folder is watched at a time. */

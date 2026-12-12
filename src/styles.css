@@ -1895,3 +1895,108 @@ html[data-focus] .sidebar {
 .placeholder-actions[hidden] {
   display: none;
 }
+
+/* ---- Marking a screenshot for an agent ---- */
+
+.annotate {
+  position: fixed;
+  z-index: 55;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-main);
+}
+
+.annotate-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.annotate-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.annotate-head .muted {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.annotate-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.annotate-loading {
+  padding: 24px;
+}
+
+.annotate-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.annotate-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.annotate-target select {
+  max-width: 260px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.annotate-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.annotate-at-once {
+  flex: none;
+  margin: 0;
+}
+
+.annotate-plain {
+  flex: none;
+  margin: 0;
+  font-size: 12px;
+}
+
+.annotate-said {
+  position: fixed;
+  z-index: 70;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border: 1px solid var(--ok);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+}

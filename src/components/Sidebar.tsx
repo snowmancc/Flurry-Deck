@@ -22,6 +22,7 @@ import {
 import { activityOf, runningCount, useSessions } from "../state/sessions";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
 import { IconChevron, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
+import { useAnnotate } from "../lib/annotate";
 import { useFocus } from "../lib/focus";
 import { ContextMenu, menuAt, type MenuEntry, type MenuItem, type MenuState } from "./Menu";
 
@@ -400,6 +401,9 @@ export function Sidebar() {
         <span aria-hidden="true" title={`FlurryDeck ${__APP_VERSION__}「${CODENAME}」`}>
           Flurry {__APP_VERSION__}
         </span>
+        <button type="button" className="annotate-button" title="標註剪貼簿裡的截圖，送給 agent（Ctrl+Shift+S）" onClick={() => useAnnotate.getState().show()}>
+          截圖
+        </button>
         <button type="button" className="focus-button" title="只留工作區塊：全螢幕，並收起這份清單（F11）" onClick={() => void useFocus.getState().set(true)}>
           專心
         </button>

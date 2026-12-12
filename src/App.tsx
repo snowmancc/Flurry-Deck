@@ -1,10 +1,12 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AnnotateView } from "./components/AnnotateView";
 import { BlockView } from "./components/BlockView";
 import { Dialogs } from "./components/Dialogs";
 import { Sidebar } from "./components/Sidebar";
 import type { AgentEvent, DirChanges } from "./lib/api";
+import { useAnnotate } from "./lib/annotate";
 import { inbox, isWaiting } from "./lib/attention";
 import { flushBoards } from "./lib/board";
 import { useFocus } from "./lib/focus";
@@ -69,6 +71,8 @@ export default function App() {
   const notice = useStore((s) => s.notice);
   const block = activeBlock(config);
   const focused = useFocus((s) => s.on);
+  const annotating = useAnnotate((s) => s.open);
+  const said = useAnnotate((s) => s.said);
   const agents = useSessions((s) => s.agents);
   /** With the list put away, what needs the user is said in a corner instead. */
   const needing = focused ? inbox(agents, allBlocks(config).map((b) => b.id)) : [];
@@ -87,6 +91,13 @@ export default function App() {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) void useFocus.getState().toggle();
+        return;
+      }
+      // Ctrl+Shift+S, wherever the keyboard is: mark the screenshot on the clipboard for an agent.
+      if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) useAnnotate.getState().show();
         return;
       }
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "a") return;
@@ -200,6 +211,12 @@ export default function App() {
           <button className="ghost" aria-label="關閉訊息" onClick={() => useStore.getState().setError(null)}>
             ✕
           </button>
+        </div>
+      )}
+      {annotating && <AnnotateView />}
+      {said && (
+        <div className="annotate-said" role="status">
+          {said}
         </div>
       )}
       <Dialogs />

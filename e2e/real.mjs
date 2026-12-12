@@ -86,6 +86,7 @@ if (!(await uiUp())) {
 // A stand-in named `claude`, found before any real one: going on with a
 // conversation is tested without an agent or an account.
 const binDir = join(tmp, "bin");
+const clipboardFile = join(tmp, "clipboard.bin");
 mkdirSync(binDir, { recursive: true });
 writeFileSync(join(binDir, "claude.cmd"), `@"${process.execPath}" "${fakeAgent}" %*\r\n`);
 const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
@@ -94,6 +95,8 @@ const env = {
   ...process.env,
   [pathKey]: `${binDir};${process.env[pathKey] ?? ""}`,
   FLURRY_CONFIG_DIR: configDir,
+  // What stands for the clipboard when a screenshot is asked for.
+  FLURRY_TEST_CLIPBOARD: clipboardFile,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
   // The web view's own profile, so a Flurry that is already open is not disturbed.
   WEBVIEW2_USER_DATA_FOLDER: join(tmp, "webview"),
@@ -911,6 +914,105 @@ try {
   check("Esc while marking goes back to the dialog", await appears(modal().locator(".send-picture:has-text('選取的圖形')")));
   await page.keyboard.press("Escape");
   await noModal();
+
+  // === A screenshot marked and given to an agent ============================
+  // What the clipboard holds is the test's own here too: a file stands for it,
+  // so your clipboard is neither read nor set.
+  {
+    const clipboardHolds = (width, height) => {
+      if (!width) return rmSync(clipboardFile, { force: true });
+      const bytes = Buffer.alloc(8 + width * height * 4);
+      bytes.writeUInt32LE(width, 0);
+      bytes.writeUInt32LE(height, 4);
+      // Greys and blues only, so that red in what is given can only be the pen's.
+      for (let i = 0; i < width * height; i += 1) {
+        const stripe = Math.floor((i % width) / 40) % 2;
+        bytes.set(stripe ? [40, 60, 160, 255] : [200, 205, 210, 255], 8 + i * 4);
+      }
+      writeFileSync(clipboardFile, bytes);
+    };
+    const marking = page.locator(".annotate");
+    const ideasThen = boardText("ideas.excalidraw");
+    const blocksThen = (await blocks()).length;
+    const whiteboardChoice = await page.evaluate(() => [localStorage.getItem("flurry.sendEnter"), localStorage.getItem(`flurry.sendTo.${"x"}`)].join());
+
+    clipboardHolds(0, 0);
+    await page.keyboard.press("Control+Shift+S");
+    check("Ctrl+Shift+S opens a surface to mark a screenshot on", await appears(marking));
+    check("it says when the clipboard holds no picture", await appears(marking.locator(".annotate-head:has-text('剪貼簿裡沒有圖片')")));
+    check("the pen is in hand from the start", await until(() => marking.locator('[data-testid="toolbar-freedraw"]').isChecked(), 30000));
+    await marking.locator('select[aria-label="送給"]').selectOption({ label: await marking.locator('select[aria-label="送給"] option:has-text("claude-1")').innerText() });
+    await marking.locator('button[type="submit"]').click();
+    check("with nothing on it there is nothing to give", await appears(page.locator(".toast:has-text('還沒有東西可以送')")));
+    check("and it stays open", await marking.isVisible());
+    await page.locator(".toast button").click();
+    await marking.locator(".annotate-close").click();
+    check("it is closed by its button", await until(async () => (await marking.count()) === 0, 4000));
+
+    clipboardHolds(640, 360);
+    const givenBefore = await page.evaluate(() => window.__copied.length);
+    await page.locator(".sidebar-footer .annotate-button").click();
+    check("the list's button opens it too, with the screenshot already there", (await appears(marking)) && (await until(() => marking.locator('[data-testid="toolbar-freedraw"]').isChecked(), 30000)) && (await appears(marking.locator(".annotate-head:has-text('再貼一張')"))), `${await marking.locator(".annotate-head").innerText().catch(() => "gone")} / ${await page.locator(".toast").innerText().catch(() => "no toast")}`);
+    await sleep(600);
+    const ground = await marking.locator(".annotate-canvas").boundingBox();
+    const cx = ground.x + ground.width / 2;
+    const cy = ground.y + ground.height / 2;
+    await page.mouse.move(cx - 60, cy - 20);
+    await page.mouse.down();
+    await page.mouse.move(cx + 40, cy + 30, { steps: 8 });
+    await page.mouse.move(cx - 20, cy + 40, { steps: 6 });
+    await page.mouse.up();
+    check("every running CLI block of the workspace can be chosen", (await marking.locator('select[aria-label="送給"] option').count()) > 1);
+    await marking.locator('select[aria-label="送給"]').selectOption(claude);
+    await marking.locator(".annotate-words").fill("血條跟頭像重疊 mark-one");
+    await shot("21-annotate");
+    await marking.locator('button[type="submit"]').click();
+    check("giving it closes the surface and says where it went", await until(async () => (await marking.count()) === 0, 8000) && (await appears(page.locator(".annotate-said:has-text('已送到 claude-1')"))));
+    const given = await page.evaluate(() => window.__copied.at(-1));
+    check("the screenshot goes on the clipboard at its own size", (await page.evaluate(() => window.__copied.length)) === givenBefore + 1 && given.width === 656 && given.height === 376, JSON.stringify(given));
+    const reds = await page.evaluate(async () => {
+      const picture = await createImageBitmap(await (await fetch(window.__lastPicture)).blob());
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(picture, 0, 0);
+      const data = ctx.getImageData(0, 0, picture.width, picture.height).data;
+      let red = 0;
+      let blue = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 190 && data[i + 1] < 90 && data[i + 2] < 90) red += 1;
+        if (data[i] === 40 && data[i + 1] === 60 && data[i + 2] === 160) blue += 1;
+      }
+      return { red, blue };
+    });
+    check("with the screenshot as it was and the red marks drawn on it", reds.red > 50 && reds.blue > 50000, JSON.stringify(reds));
+    check("the agent is asked to paste it, then given the words", await until(async () => /bytes:"\\u001bv"\s*bytes:"血條跟頭像重疊 mark-one"/.test(await termText(claude)), 8000), (await termText(claude)).slice(-300));
+    check("and nothing is sent off for the user", !/\\r|\\n/.test((await termText(claude)).split("mark-one").pop()));
+    check("nothing was saved: no whiteboard changed and no block made", boardText("ideas.excalidraw") === ideasThen && (await blocks()).length === blocksThen);
+
+    // Again: the choice is remembered, a command line cannot be given one, and Enter can be asked for.
+    await page.keyboard.press("Control+Shift+S");
+    await appears(marking);
+    await until(() => marking.locator('[data-testid="toolbar-freedraw"]').isChecked(), 30000);
+    check("the agent last given one is offered first", (await marking.locator('select[aria-label="送給"]').inputValue()) === claude);
+    await marking.locator('select[aria-label="送給"]').selectOption(shell);
+    check("a command line cannot be given a screenshot", (await appears(marking.locator(".annotate-plain:has-text('不是 Claude Code')"))) && (await marking.locator('button[type="submit"]').isDisabled()));
+    await marking.locator('select[aria-label="送給"]').selectOption(claude);
+    await marking.locator(".annotate-at-once input").check();
+    check("asking for Enter says so on the button", (await marking.locator('button[type="submit"]').innerText()) === "送出");
+    await marking.locator(".annotate-words").fill("mark-two now");
+    await marking.locator('button[type="submit"]').click();
+    check("then the words are followed by Enter", await until(async () => /mark-two now"\s*bytes:"\\r"/.test(await termText(claude)), 8000), (await termText(claude)).slice(-200));
+    check("and it says it was sent", await appears(page.locator(".annotate-said:has-text('已送出給 claude-1')")));
+    check("what a whiteboard remembers of giving is left as it was", (await page.evaluate(() => [localStorage.getItem("flurry.sendEnter"), localStorage.getItem(`flurry.sendTo.${"x"}`)].join())) === whiteboardChoice && (await page.evaluate(() => localStorage.getItem("flurry.annotate.sendEnter"))) === "1");
+    await page.keyboard.press("Control+Shift+S");
+    await appears(marking);
+    await marking.locator(".annotate-at-once input").uncheck();
+    await marking.locator(".annotate-close").click();
+    await until(async () => (await marking.count()) === 0, 4000);
+
+    clipboardHolds(0, 0);
+  }
+
   await openBlock(claude);
   await page.locator(".terminal-view").click();
   await page.keyboard.press("Control+d");

@@ -401,6 +401,36 @@ pub fn link_open(app: AppHandle, url: String) -> AppResult<()> {
     app.opener().open_url(url, None::<&str>).map_err(AppError::io)
 }
 
+/// The most a picture on the clipboard may hold to be taken: a few large screens side by side.
+const PICTURE_MOST: usize = 64_000_000;
+
+/// The picture on the clipboard, e.g. a screenshot just taken with the system's
+/// own tool: its width and height (four bytes each, low byte first), then its
+/// points as red, green, blue and alpha. Nothing at all when the clipboard
+/// holds no picture. Only ever read when the user asks to mark a screenshot.
+#[tauri::command(async)]
+pub fn clipboard_picture() -> AppResult<tauri::ipc::Response> {
+    let none = || tauri::ipc::Response::new(Vec::new());
+    // Tests name a file that stands for the clipboard, so the real one is neither read nor set.
+    if let Some(stand_in) = std::env::var_os("FLURRY_TEST_CLIPBOARD").filter(|p| !p.is_empty()) {
+        return Ok(tauri::ipc::Response::new(std::fs::read(stand_in).unwrap_or_default()));
+    }
+    let Ok(mut clipboard) = arboard::Clipboard::new() else { return Ok(none()) };
+    let Ok(picture) = clipboard.get_image() else { return Ok(none()) };
+    let points = picture.width.saturating_mul(picture.height);
+    if points == 0 || picture.bytes.len() != points.saturating_mul(4) {
+        return Ok(none());
+    }
+    if points > PICTURE_MOST {
+        return Err(AppError::invalid("剪貼簿裡的圖片太大了"));
+    }
+    let mut out = Vec::with_capacity(8 + picture.bytes.len());
+    out.extend_from_slice(&(picture.width as u32).to_le_bytes());
+    out.extend_from_slice(&(picture.height as u32).to_le_bytes());
+    out.extend_from_slice(&picture.bytes);
+    Ok(tauri::ipc::Response::new(out))
+}
+
 /// Watch the block's folder, in place of the one watched before; changes
 /// arrive as `dir-changed` events.
 #[tauri::command(async)]

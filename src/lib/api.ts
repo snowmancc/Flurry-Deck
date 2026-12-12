@@ -1,7 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** The kinds of block. */
-export type BlockKind = "cli" | "directory" | "whiteboard" | "windows";
+/** "windows" is the monitoring board (its word from when it was the only kind that shows other blocks); "split" divides the area into cells. */
+export type BlockKind = "cli" | "directory" | "whiteboard" | "windows" | "split";
 
 /** One window on a windows block: which block it shows and where on the surface. */
 export interface Pane {
@@ -31,6 +32,12 @@ export interface Block {
   panY: number;
   /** Windows: how large the surface is shown, in percent. 0 means as it is (100). */
   zoom: number;
+  /** Split: which division of the area is used. */
+  layout: string;
+  /** Split: the block shown in each cell, in the layout's order; "" for an empty cell. */
+  cells: string[];
+  /** Split: where the lines between cells are, in thousandths of the area. */
+  ratios: number[];
 }
 
 export interface Project {
@@ -162,6 +169,9 @@ export const api = {
   moveBlock: (id: string, projectId: string, before: string | null) =>
     invoke<AppConfig>("move_block", { id, projectId, before }),
   /** The windows of a windows block (the one in front last) and where its surface is. */
+  /** How a split block divides its area, and what each cell shows. */
+  setSplit: (id: string, layout: string, cells: string[], ratios: number[]) =>
+    invoke<AppConfig>("set_split", { id, layout, cells, ratios }),
   setPanes: (id: string, panes: Pane[], panX: number, panY: number, zoom: number) =>
     invoke<AppConfig>("set_panes", { id, panes, panX, panY, zoom }),
   setActiveBlock: (workspaceId: string, blockId: string | null) =>

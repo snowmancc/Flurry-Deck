@@ -5,6 +5,9 @@ import { zoomAt, zoomStep, addPane, candidates, livePanes, MIN_H, MIN_W, movePan
 const block = (id: string, kind = "cli"): Block => ({
   id,
   name: id,
+  layout: "",
+  cells: [],
+  ratios: [],
   kind,
   resume: "",
   cwd: "",

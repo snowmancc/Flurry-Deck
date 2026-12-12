@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { Block } from "../lib/api";
 import { commandLabel } from "../lib/presets";
 import { focusTerminal, mountTerminal } from "../lib/terminals";
+import { Watching } from "../lib/watching";
 import { restartBlock, stopBlock } from "../state/actions";
 import { useSessions } from "../state/sessions";
 import { useStore } from "../state/store";
@@ -9,18 +10,19 @@ import { DirectoryView } from "./DirectoryView";
 import { KindIcon } from "./icons";
 import { WhiteboardStill } from "./WhiteboardStill";
 import { WhiteboardView } from "./WhiteboardView";
+import { SplitView } from "./SplitView";
 import { WindowsView } from "./WindowsView";
 
 function TerminalView({ blockId }: { blockId: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const watching = useContext(Watching);
   useEffect(() => {
     if (!ref.current) return;
-    return mountTerminal(blockId, ref.current);
-  }, [blockId]);
-  return <div className="terminal-view" ref={ref} onMouseDown={() => focusTerminal(blockId)} />;
+    return mountTerminal(blockId, ref.current, watching);
+  }, [blockId, watching]);
+  return <div className={`terminal-view${watching ? " is-watched" : ""}`} ref={ref} onMouseDown={() => !watching && focusTerminal(blockId)} />;
 }
 
-/** `still`: shown where a drawing cannot be worked on, so a whiteboard is a picture of its file. */
 /**
  * How the last conversation is gone on with, written out as the agent itself
  * says it when it ends: to be read, or copied and run anywhere.
@@ -48,10 +50,13 @@ function ResumeLine({ command }: { command: string }) {
   );
 }
 
-export function BlockView({ block, still = false }: { block: Block; still?: boolean }) {
+export function BlockView({ block }: { block: Block }) {
+  /** Where a block is only watched, a whiteboard is a picture of its file. */
+  const watching = useContext(Watching);
   if (block.kind === "directory") return <DirectoryView block={block} />;
-  if (block.kind === "whiteboard") return still ? <WhiteboardStill block={block} /> : <WhiteboardView block={block} />;
+  if (block.kind === "whiteboard") return watching ? <WhiteboardStill block={block} /> : <WhiteboardView block={block} />;
   if (block.kind === "windows") return <WindowsView block={block} />;
+  if (block.kind === "split") return <SplitView block={block} />;
   if (block.kind !== "cli") {
     return (
       <section className="block-view">
@@ -76,6 +81,8 @@ function CliView({ block }: { block: Block }) {
   const busy = useSessions((s) => Boolean(s.busy[block.id]));
   const openBlockDialog = useStore((s) => s.openBlockDialog);
   const sessions = useSessions.getState();
+  /** Watched, not worked in: it is started, ended and set up from its own view. */
+  const watching = useContext(Watching);
 
   const running = Boolean(session?.running);
   /** The running program was started from settings that have since changed. */
@@ -96,19 +103,23 @@ function CliView({ block }: { block: Block }) {
           <span className="meta-cwd">{block.cwd}</span>
         </span>
         <span className={`status-chip${running ? " is-running" : ""}${error ? " is-error" : ""}`}>{status}</span>
-        {running && (
+        {running && !watching && (
           <button className="ghost" disabled={busy} onClick={() => void stopBlock(block)}>
             結束
           </button>
         )}
-        <button className="ghost" disabled={busy} onClick={() => void restartBlock(block)}>
-          {running ? "重新啟動" : "啟動"}
-        </button>
-        <button className="ghost" onClick={() => openBlockDialog({ block })}>
-          設定
-        </button>
+        {!watching && (
+          <button className="ghost" disabled={busy} onClick={() => void restartBlock(block)}>
+            {running ? "重新啟動" : "啟動"}
+          </button>
+        )}
+        {!watching && (
+          <button className="ghost" onClick={() => openBlockDialog({ block })}>
+            設定
+          </button>
+        )}
       </header>
-      {stale && (
+      {stale && !watching && (
         <div className="banner" role="status">
           <span>啟動目錄或啟動指令已變更，重新啟動後才會生效。</span>
           <button disabled={busy} onClick={() => void restartBlock(block)}>
@@ -119,21 +130,23 @@ function CliView({ block }: { block: Block }) {
       {session && !session.running && !error && (
         <div className="banner" role="status">
           <span>程式已結束{session.exitCode != null ? `（代碼 ${session.exitCode}）` : ""}。</span>
-          {block.resume && (
+          {block.resume && !watching && (
             <button className="primary" disabled={busy} title={block.resume} onClick={() => void sessions.restart(block.id, true)}>
               接續上次對話
             </button>
           )}
-          <button className={block.resume ? "" : "primary"} disabled={busy} onClick={() => void sessions.restart(block.id)}>
-            重新啟動
-          </button>
+          {!watching && (
+            <button className={block.resume ? "" : "primary"} disabled={busy} onClick={() => void sessions.restart(block.id)}>
+              重新啟動
+            </button>
+          )}
         </div>
       )}
       {error ? (
         <div className="placeholder" role="alert">
           <h2>無法啟動</h2>
           <p>{error}</p>
-          <div className="placeholder-actions">
+          <div className="placeholder-actions" hidden={watching}>
             <button className="primary" disabled={busy} onClick={() => void sessions.restart(block.id)}>
               重試
             </button>
@@ -147,7 +160,7 @@ function CliView({ block }: { block: Block }) {
             <span className="meta-command">{commandLabel(block.command)}</span>
           </p>
           <p>{block.cwd}</p>
-          <div className="placeholder-actions">
+          <div className="placeholder-actions" hidden={watching}>
             {block.resume && (
               <button className="primary" autoFocus title={block.resume} onClick={() => void sessions.restart(block.id, true)}>
                 接續上次對話
@@ -158,7 +171,7 @@ function CliView({ block }: { block: Block }) {
             </button>
             <button onClick={() => openBlockDialog({ block })}>設定</button>
           </div>
-          {block.resume && <ResumeLine command={block.resume} />}
+          {block.resume && !watching && <ResumeLine command={block.resume} />}
         </div>
       ) : (
         <TerminalView key={block.id} blockId={block.id} />

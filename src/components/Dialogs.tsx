@@ -101,7 +101,8 @@ const KINDS: Array<{ kind: BlockKind; label: string; hint: string; available: bo
   { kind: "cli", label: "CLI", hint: "終端機，可直接啟動 AI agent", available: true },
   { kind: "directory", label: "目錄", hint: "瀏覽、預覽與管理檔案", available: true },
   { kind: "whiteboard", label: "白板", hint: "畫圖與發想，存成檔案", available: true },
-  { kind: "windows", label: "多視窗", hint: "把其他工作區塊擺成視窗，同時看", available: true },
+  { kind: "split", label: "多視窗", hint: "把畫面分成幾格，同時操作幾個工作區塊", available: true },
+  { kind: "windows", label: "監控板", hint: "把工作區塊擺成視窗，只看不操作", available: true },
 ];
 
 function BlockDialog({ request }: { request: BlockRequest }) {
@@ -110,8 +111,8 @@ function BlockDialog({ request }: { request: BlockRequest }) {
   const [kind, setKind] = useState<string>(editing?.kind ?? "cli");
   const isCli = kind === "cli";
   const isBoard = kind === "whiteboard";
-  /** A windows block shows other blocks: it has no folder of its own. */
-  const isWindows = kind === "windows";
+  /** A block that shows other blocks has no folder of its own. */
+  const isWindows = kind === "windows" || kind === "split";
   const folderLabel = isCli ? "啟動目錄" : isBoard ? "存放的資料夾" : "資料夾";
   const [file, setFile] = useState(editing?.file ?? "");
   /** Whether the file name is still the one suggested from the name. */

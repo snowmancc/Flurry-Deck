@@ -129,11 +129,12 @@ export function activeBlock(config: AppConfig): Block | null {
   return blocksOf(ws).find((b) => b.id === ws?.activeBlockId) ?? null;
 }
 
-/** Every block on screen: the one shown and, when it is a windows block, those in its windows. */
+/** Every block on screen: the one shown and, when it shows other blocks, those in its windows or cells. */
 export function shownBlockIds(config: AppConfig): string[] {
   const block = activeBlock(config);
   if (!block) return [];
-  return [block.id, ...(block.kind === "windows" ? block.panes.map((p) => p.blockId) : [])];
+  const within = block.kind === "windows" ? block.panes.map((p) => p.blockId) : block.kind === "split" ? (block.cells ?? []).filter(Boolean) : [];
+  return [block.id, ...within];
 }
 
 export function projectOfBlock(workspace: Workspace | null, blockId: string): Project | null {

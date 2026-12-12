@@ -48,12 +48,12 @@ export function zoomAt(layout: Layout, zoom: number, cx: number, cy: number): La
 
 /** The windows whose block is still there to show. */
 export function livePanes(panes: Pane[], blocks: Block[]): Pane[] {
-  return panes.filter((p) => blocks.some((b) => b.id === p.blockId && b.kind !== "windows"));
+  return panes.filter((p) => blocks.some((b) => b.id === p.blockId && b.kind !== "windows" && b.kind !== "split"));
 }
 
 /** The blocks that could still be given a window. */
 export function candidates(panes: Pane[], blocks: Block[]): Block[] {
-  return blocks.filter((b) => b.kind !== "windows" && !panes.some((p) => p.blockId === b.id));
+  return blocks.filter((b) => b.kind !== "windows" && b.kind !== "split" && !panes.some((p) => p.blockId === b.id));
 }
 
 /**

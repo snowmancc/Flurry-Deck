@@ -6,8 +6,13 @@ use serde::{Deserialize, Serialize};
 pub const KIND_CLI: &str = "cli";
 pub const KIND_DIRECTORY: &str = "directory";
 pub const KIND_WHITEBOARD: &str = "whiteboard";
-/// A surface on which other blocks of the workspace are shown as windows.
+/// A surface on which other blocks of the workspace are shown as windows, to
+/// be watched (the "monitoring board"). The word is the one already in
+/// people's settings from when it was the only kind of its sort.
 pub const KIND_WINDOWS: &str = "windows";
+/// The main area divided into cells, each showing another block of the
+/// workspace to be worked in.
+pub const KIND_SPLIT: &str = "split";
 
 /// One window on a windows block: which block it shows and where.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -44,6 +49,12 @@ pub struct Block {
     pub pan_y: i32,
     /// Windows: how large the surface is shown, in percent. 0 means as it is (100).
     pub zoom: i32,
+    /// Split: which division of the area is used. Empty for the other kinds.
+    pub layout: String,
+    /// Split: the block shown in each cell, in the layout's order; "" for an empty cell.
+    pub cells: Vec<String>,
+    /// Split: where the lines between cells are, in thousandths of the area.
+    pub ratios: Vec<i32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

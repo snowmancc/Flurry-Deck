@@ -88,7 +88,9 @@ export async function goToBlock(blockId: string): Promise<void> {
   if (!ws) return;
   if (store().config.activeWorkspaceId !== ws.id) await switchWorkspace(ws.id);
   const shown = activeBlock(store().config);
-  if (shown?.kind === "windows" && shown.panes.some((p) => p.blockId === blockId)) focusPane(blockId);
+  // In a cell of the split block on screen it can be worked in where it is. A
+  // monitoring board is only for watching: from there the block is shown by itself.
+  if (shown?.kind === "split" && (shown.cells ?? []).includes(blockId)) focusPane(blockId);
   else if (shown?.id !== blockId) await selectBlock(ws.id, blockId);
   lastGoneTo = { id: blockId, since: useSessions.getState().agents[blockId]?.since };
   useSessions.getState().attend(blockId);
@@ -105,7 +107,7 @@ export async function goToNext(): Promise<boolean> {
   // On a windows block the one last gone to counts as where the user is, unless it has had something new to say since.
   const agents = useSessions.getState().agents;
   const last = lastGoneTo && agents[lastGoneTo.id]?.since === lastGoneTo.since ? lastGoneTo.id : null;
-  const from = shown && shown.kind !== "windows" ? shown.id : last;
+  const from = shown && shown.kind !== "windows" && shown.kind !== "split" ? shown.id : last;
   const next = nextNeeding(agents, ids, from);
   if (!next) {
     const said = "沒有其他需要你的區塊。";

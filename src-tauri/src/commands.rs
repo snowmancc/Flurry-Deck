@@ -193,6 +193,17 @@ pub fn set_panes(
 }
 
 #[tauri::command]
+pub fn set_split(
+    state: State<AppState>,
+    id: String,
+    layout: String,
+    cells: Vec<String>,
+    ratios: Vec<i32>,
+) -> AppResult<AppConfig> {
+    state.change(|c| config::set_split(c, &id, &layout, &cells, &ratios))
+}
+
+#[tauri::command]
 pub fn move_block(
     state: State<AppState>,
     id: String,

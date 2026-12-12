@@ -3,7 +3,7 @@
 use crate::{board, launch};
 use crate::models::{
     AppConfig, AppError, AppResult, Block, Pane, Project, Workspace, KIND_CLI, KIND_DIRECTORY, KIND_WHITEBOARD,
-    KIND_WINDOWS,
+    KIND_SPLIT, KIND_WINDOWS,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -95,9 +95,9 @@ fn clean_name(name: &str) -> AppResult<String> {
     Ok(name.to_string())
 }
 
-/// A windows block has no folder; every other kind needs one that is there.
+/// A block that shows other blocks has no folder; every other kind needs one that is there.
 fn clean_cwd(kind: &str, cwd: &str) -> AppResult<String> {
-    if kind == KIND_WINDOWS {
+    if kind == KIND_WINDOWS || kind == KIND_SPLIT {
         return Ok(String::new());
     }
     let cwd = cwd.trim();
@@ -301,7 +301,7 @@ fn clean_file(kind: &str, file: &str) -> AppResult<String> {
 
 fn check_kind(kind: &str) -> AppResult<()> {
     match kind {
-        KIND_CLI | KIND_DIRECTORY | KIND_WHITEBOARD | KIND_WINDOWS => Ok(()),
+        KIND_CLI | KIND_DIRECTORY | KIND_WHITEBOARD | KIND_WINDOWS | KIND_SPLIT => Ok(()),
         _ => Err(AppError::invalid("未知的工作區塊類型")),
     }
 }
@@ -317,7 +317,7 @@ pub fn create_block(
     file: &str,
 ) -> AppResult<String> {
     check_kind(kind)?;
-    let block = Block {
+    let mut block = Block {
         id: new_id(),
         name: clean_name(name)?,
         kind: kind.to_string(),
@@ -326,6 +326,12 @@ pub fn create_block(
         file: clean_file(kind, file)?,
         ..Default::default()
     };
+    if kind == KIND_SPLIT {
+        let (layout, cells, ratios) = LAYOUTS[0];
+        block.layout = layout.to_string();
+        block.cells = vec![String::new(); cells];
+        block.ratios = ratios.to_vec();
+    }
     let id = block.id.clone();
     let ws = workspace_of_project(config, project_id)?;
     let project = ws.projects.iter_mut().find(|p| p.id == project_id).unwrap();
@@ -386,7 +392,74 @@ pub fn delete_block(config: &mut AppConfig, id: &str) -> AppResult<()> {
 fn close_panes(ws: &mut Workspace, gone: &[String]) {
     for block in ws.projects.iter_mut().flat_map(|p| p.blocks.iter_mut()) {
         block.panes.retain(|pane| !gone.contains(&pane.block_id));
+        for cell in block.cells.iter_mut().filter(|cell| gone.contains(cell)) {
+            cell.clear();
+        }
     }
+}
+
+/// The ways a split block divides its area: the name, how many cells, and
+/// where its lines start out (in thousandths). The first is what a new block has.
+const LAYOUTS: &[(&str, usize, &[i32])] = &[
+    ("halves", 2, &[500]),
+    ("wide-left", 2, &[667]),
+    ("thirds", 3, &[333, 667]),
+    ("left-two", 3, &[500, 500]),
+    ("quad", 4, &[500, 500]),
+    ("rows", 2, &[500]),
+];
+
+/// How near an edge a line between cells can be put, in thousandths.
+const RATIO: (i32, i32) = (150, 850);
+/// The least two lines dividing the same side keep between them.
+const RATIO_GAP: i32 = 150;
+
+/// Set how a split block divides its area and what each cell shows: another
+/// block of the same workspace, once, or nothing. Cells beyond the layout's
+/// are dropped; missing ones are empty.
+pub fn set_split(config: &mut AppConfig, id: &str, layout: &str, cells: &[String], ratios: &[i32]) -> AppResult<()> {
+    let &(name, count, defaults) = LAYOUTS
+        .iter()
+        .find(|(name, _, _)| *name == layout)
+        .ok_or_else(|| AppError::invalid("未知的版型"))?;
+    let ws = workspace_of_block(config, id)?;
+    let mut clean: Vec<String> = Vec::new();
+    for cell in cells.iter().take(count) {
+        if !cell.is_empty() {
+            let shown = ws
+                .projects
+                .iter()
+                .flat_map(|p| p.blocks.iter())
+                .find(|b| b.id == *cell)
+                .ok_or_else(|| AppError::invalid("格子只能顯示同一個 workspace 裡的工作區塊"))?;
+            if shown.kind == KIND_WINDOWS || shown.kind == KIND_SPLIT {
+                return Err(AppError::invalid("多視窗與監控板不能放進格子"));
+            }
+            if clean.contains(cell) {
+                return Err(AppError::invalid("同一個工作區塊只能佔一格"));
+            }
+        }
+        clean.push(cell.clone());
+    }
+    clean.resize(count, String::new());
+    let mut lines: Vec<i32> = defaults
+        .iter()
+        .enumerate()
+        .map(|(i, default)| ratios.get(i).copied().unwrap_or(*default).clamp(RATIO.0, RATIO.1))
+        .collect();
+    // Three columns: the second line stays to the right of the first.
+    if name == "thirds" {
+        lines[0] = lines[0].min(RATIO.1 - RATIO_GAP);
+        lines[1] = lines[1].max(lines[0] + RATIO_GAP);
+    }
+    let block = block_mut(config, id)?;
+    if block.kind != KIND_SPLIT {
+        return Err(AppError::invalid("這個工作區塊不是多視窗"));
+    }
+    block.layout = name.to_string();
+    block.cells = clean;
+    block.ratios = lines;
+    Ok(())
 }
 
 /// The smallest and largest a window can be, and how far from the start it can go.
@@ -401,7 +474,7 @@ pub const ZOOM: (i32, i32) = (20, 150);
 pub fn set_zoom(config: &mut AppConfig, id: &str, zoom: i32) -> AppResult<()> {
     let block = block_mut(config, id)?;
     if block.kind != KIND_WINDOWS {
-        return Err(AppError::invalid("這個工作區塊不是多視窗"));
+        return Err(AppError::invalid("這個工作區塊不是監控板"));
     }
     block.zoom = zoom.clamp(ZOOM.0, ZOOM.1);
     Ok(())
@@ -419,8 +492,8 @@ pub fn set_panes(config: &mut AppConfig, id: &str, panes: &[Pane], pan_x: i32, p
             .flat_map(|p| p.blocks.iter())
             .find(|b| b.id == pane.block_id)
             .ok_or_else(|| AppError::invalid("視窗只能顯示同一個 workspace 裡的工作區塊"))?;
-        if shown.kind == KIND_WINDOWS {
-            return Err(AppError::invalid("多視窗區塊不能放進多視窗區塊"));
+        if shown.kind == KIND_WINDOWS || shown.kind == KIND_SPLIT {
+            return Err(AppError::invalid("多視窗與監控板不能放進監控板"));
         }
         if clean.iter().any(|p| p.block_id == pane.block_id) {
             return Err(AppError::invalid("同一個工作區塊只能有一個視窗"));
@@ -435,7 +508,7 @@ pub fn set_panes(config: &mut AppConfig, id: &str, panes: &[Pane], pan_x: i32, p
     }
     let block = block_mut(config, id)?;
     if block.kind != KIND_WINDOWS {
-        return Err(AppError::invalid("這個工作區塊不是多視窗"));
+        return Err(AppError::invalid("這個工作區塊不是監控板"));
     }
     block.panes = clean;
     block.pan_x = pan_x.clamp(-FAR, FAR);
@@ -610,6 +683,53 @@ mod tests {
         update_block(&mut c, &id, "docs", &other_path, "two\nlines", "").unwrap();
         let b = block(&c, &id).unwrap();
         assert_eq!((b.name.as_str(), b.cwd.as_str(), b.command.as_str()), ("docs", other_path.as_str(), ""));
+    }
+
+    #[test]
+    fn a_split_block_shows_other_blocks_in_its_cells() {
+        let (mut c, _w, p1, p2, dir) = setup();
+        let a = cli(&mut c, &p1, "a", &dir);
+        let b = cli(&mut c, &p2, "b", &dir);
+        let d = cli(&mut c, &p2, "d", &dir);
+        let board = create_block(&mut c, &p1, "watch", "windows", "", "", "").unwrap();
+        // It needs no folder, and starts as two empty halves.
+        let split = create_block(&mut c, &p1, "work", "split", " ", "x", "y").unwrap();
+        let made = block(&c, &split).unwrap();
+        assert_eq!((made.cwd.as_str(), made.layout.as_str(), made.cells.len(), made.ratios.clone()), ("", "halves", 2, vec![500]));
+
+        let cells = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        set_split(&mut c, &split, "quad", &cells(&[&a, "", &b]), &[10, 990]).unwrap();
+        let shown = block(&c, &split).unwrap();
+        // Missing cells are empty, and lines keep away from the edges.
+        assert_eq!((shown.layout.as_str(), shown.cells.clone(), shown.ratios.clone()), ("quad", cells(&[&a, "", &b, ""]), vec![150, 850]));
+
+        // A layout with fewer cells drops the later ones; lines not given start where the layout has them.
+        set_split(&mut c, &split, "wide-left", &cells(&[&a, &b, &d]), &[]).unwrap();
+        let shown = block(&c, &split).unwrap();
+        assert_eq!((shown.cells.clone(), shown.ratios.clone()), (cells(&[&a, &b]), vec![667]));
+        // Three columns keep their lines in order and apart.
+        set_split(&mut c, &split, "thirds", &cells(&[&a, &b, &d]), &[800, 200]).unwrap();
+        assert_eq!(block(&c, &split).unwrap().ratios, vec![700, 850]);
+
+        // Once each, of this workspace, and never a block that itself shows blocks.
+        let other_ws = create_workspace(&mut c, "Other").unwrap();
+        let other_p = create_project(&mut c, &other_ws, "p").unwrap();
+        let far = cli(&mut c, &other_p, "far", &dir);
+        for bad in [cells(&[&a, &a]), cells(&[&far]), cells(&["nope"]), cells(&[&board]), cells(&[&split])] {
+            assert_eq!(set_split(&mut c, &split, "halves", &bad, &[]).unwrap_err().kind, "invalid");
+        }
+        assert_eq!(set_split(&mut c, &split, "spiral", &[], &[]).unwrap_err().kind, "invalid");
+        assert_eq!(set_split(&mut c, &a, "halves", &[], &[]).unwrap_err().kind, "invalid");
+        assert_eq!(set_split(&mut c, &board, "halves", &[], &[]).unwrap_err().kind, "invalid");
+        // Nor is it shown on a monitoring board.
+        assert_eq!(set_panes(&mut c, &board, &[pane(&split, 0, 300)], 0, 0).unwrap_err().kind, "invalid");
+        assert_eq!(block(&c, &split).unwrap().cells, cells(&[&a, &b, &d]));
+
+        // A block that is deleted leaves its cell empty; the others stay where they are.
+        delete_block(&mut c, &b).unwrap();
+        assert_eq!(block(&c, &split).unwrap().cells, cells(&[&a, "", &d]));
+        delete_project(&mut c, &p2).unwrap();
+        assert_eq!(block(&c, &split).unwrap().cells, cells(&[&a, "", ""]));
     }
 
     fn pane(block: &str, x: i32, w: i32) -> Pane {

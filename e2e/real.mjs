@@ -926,7 +926,7 @@ try {
   const firstProject = (await workspace()).projects[0].name;
   await page.locator(`.project-head:has-text("${firstProject}")`).hover();
   await page.locator(`button[aria-label="在「${firstProject}」新增工作區塊"]`).click();
-  await modal().locator('.kind-option:has-text("多視窗")').click();
+  await modal().locator('.kind-option:has-text("監控板")').click();
   check("a windows block asks for no folder, command or file", (await modal().locator('input[placeholder^="例如 C:"], #block-command, #block-file').count()) === 0);
   await fillBlock({ name: "desk" });
   await modal().locator('button[type="submit"]').click();
@@ -961,7 +961,7 @@ try {
   await page.mouse.click(ground.x + 40, ground.y + ground.height - 200, { button: "right" });
   check("blocks that have a window are not offered again", (await menuItem("加入「agent-1」").count()) === 0 && (await menuItem("加入「files」").count()) === 0);
   await menuItem("加入「ideas」").click();
-  check("a whiteboard is shown in a window too", await until(() => pane(ideas).locator(".excalidraw canvas").first().isVisible(), 30000));
+  check("a whiteboard is shown in a window too, as a picture", await until(async () => (await pane(ideas).locator(".still-picture svg").count()) === 1 && (await pane(ideas).locator(".excalidraw").count()) === 0, 30000));
   check("three blocks are on screen at once", (await panes()).length === 3 && (await page.locator(".pane").count()) === 3);
 
   // Moving and sizing.
@@ -975,10 +975,20 @@ try {
   const sized = await paneOf(agent);
   check("and sized by its corner, staying where it is", sized.x === moved.x && sized.y === moved.y && sized.w === moved.w - 146 && sized.h === moved.h - 70, JSON.stringify([moved, sized]));
   check("touching a window brings it in front", (await panes()).at(-1).blockId === agent);
+  // A monitoring board is for watching: nothing typed there reaches the program.
   await pane(agent).locator(".terminal-view").click();
-  await page.keyboard.type("in a window");
+  await page.keyboard.type("typed on the board");
   await page.keyboard.press("Enter");
-  check("its program can be typed to", await shows(agent, "got:IN A WINDOW"));
+  await sleep(1200);
+  check("a program on a monitoring board cannot be typed to", !(await termText(agent)).includes("TYPED ON THE BOARD"), (await termText(agent)).slice(-200));
+  check("nor started, ended or set up from there", (await pane(agent).locator(".block-header button").count()) === 0 && (await pane(agent).locator(".status-chip").count()) === 1);
+  check("files are looked at there, not made", (await pane(files).locator(".block-header button:has-text('新增檔案'), .block-header button:has-text('設定')").count()) === 0 && (await pane(files).locator(".block-header button:has-text('重新整理')").count()) === 1);
+  await pane(files).locator(".file-row").first().click({ button: "right" });
+  check("nor renamed, moved or deleted", (await menuItem("在檔案總管顯示").count()) === 1 && (await menuItem("刪除").count()) === 0 && (await menuItem("重新命名").count()) === 0 && (await menuItem("新增檔案").count()) === 0);
+  await page.keyboard.press("Escape");
+  // What its program prints is shown all the same.
+  await invoke("session_write", { id: (await invoke("session_list")).find((x) => x.blockId === agent && x.running).id, data: "in a window\r" });
+  check("what the program prints is shown there", await shows(agent, "got:IN A WINDOW"));
   await sleep(4500);
   check("a program in a window on screen leaves no news mark", (await rowState(agent)) !== "unread", await rowState(agent));
   await shot("18-windows");
@@ -1001,16 +1011,18 @@ try {
   check("a window can be gone to", await until(async () => (await panes()).at(-1).blockId === ideas, 4000) && Math.abs(found.x - ground.x - 32) < 3 && Math.abs(found.y - ground.y - 32) < 3, JSON.stringify(found));
   await sleep(400);
 
-  // A whiteboard in a window that has been moved still draws where the pointer is.
-  const drawn = JSON.parse(boardText("ideas.excalidraw")).elements.length;
-  const ib = await pane(ideas).locator(".excalidraw").boundingBox();
+  // A whiteboard on a monitoring board is a picture: nothing is drawn on it.
+  const drawn = JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length;
+  const drawnText = boardText("ideas.excalidraw");
+  const ib = await pane(ideas).locator(".pane-body").boundingBox();
   await page.mouse.click(ib.x + ib.width / 2, ib.y + ib.height / 2 + 60);
   await page.keyboard.press("r");
   await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2 - 60);
   await page.mouse.down();
   await page.mouse.move(ib.x + ib.width / 2 + 90, ib.y + ib.height / 2, { steps: 6 });
   await page.mouse.up();
-  check("drawing in a window is saved to the whiteboard's file", await until(() => JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length === drawn + 1, 8000));
+  await sleep(1500);
+  check("nothing can be drawn on a whiteboard there, and its file is left alone", boardText("ideas.excalidraw") === drawnText && (await pane(ideas).locator(".excalidraw").count()) === 0);
 
   // === The whole surface, smaller =========================================
   const zoomOf = async () => (await deskBlock()).zoom;
@@ -1027,12 +1039,8 @@ try {
   await drag(pane(agent).locator(".pane-name"), smallTitle.x + 60, smallTitle.y + 30);
   const smallMoved = await paneOf(agent);
   check("a window follows the pointer at half size", smallMoved.x === smallAt.x + 120 && smallMoved.y === smallAt.y + 60, JSON.stringify([smallAt, smallMoved]));
-  await pane(agent).locator(".terminal-view").click();
-  await page.keyboard.type("small");
-  await page.keyboard.press("Enter");
-  check("its program can still be typed to", await shows(agent, "got:SMALL"));
-  check("a drawing is a picture then, not something to draw on", await until(async () => (await pane(ideas).locator(".still-picture svg").count()) === 1 && (await pane(ideas).locator(".excalidraw").count()) === 0, 8000));
-  check("and its file is as it was", JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length === drawn + 1);
+  check("a drawing is a picture at any size", await until(async () => (await pane(ideas).locator(".still-picture svg").count()) === 1 && (await pane(ideas).locator(".excalidraw").count()) === 0, 8000));
+  check("and its file is as it was", JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length === drawn);
   await shot("18b-windows-zoomed");
   // Smaller still, a terminal is a card of its state.
   await page.locator(".block-header button:has-text('加入區塊')").first().click();
@@ -1045,7 +1053,9 @@ try {
   check("a card's letters stay readable", (await pane(claude).locator(".card-state").boundingBox()).height >= 14);
   await shot("18c-windows-cards");
   await page.keyboard.press("Control+Shift+A");
-  check("going to a block that has a window here stays on the windows block", await until(async () => (await panes()).at(-1).blockId === claude && (await workspace()).activeBlockId === desk && (await inboxCount()) === 0, 5000), JSON.stringify(await panes()));
+  check("going to a block that needs you leaves the monitoring board for the block itself, where it can be answered", await until(async () => (await workspace()).activeBlockId === claude && (await inboxCount()) === 0, 5000), String((await workspace()).activeBlockId));
+  await openBlock(desk);
+  await until(async () => (await page.locator(".pane").count()) === 4, 6000);
   for (let i = 0; i < 2; i += 1) await page.locator(".zoom-control button[aria-label='放大']").click();
   await until(async () => (await zoomOf()) === 50, 4000);
   check("and a terminal again when it can be read", await appears(pane(agent).locator(".terminal-view")));
@@ -1061,12 +1071,14 @@ try {
   check("Ctrl and the wheel size it too", await until(async () => (await zoomOf()) === 55, 4000), String(await zoomOf()));
   check("without sizing the page itself", (await page.evaluate(() => window.devicePixelRatio)) === dpr);
   await page.locator(".zoom-control .zoom-value").click();
-  check("and it goes back to full size", await until(async () => (await zoomOf()) === 100, 4000) && (await until(() => pane(ideas).locator(".excalidraw canvas").first().isVisible(), 15000)));
+  check("and it goes back to full size", await until(async () => (await zoomOf()) === 100, 4000) && (await until(() => pane(ideas).locator(".still-picture svg").first().isVisible(), 15000)));
   await sleep(400);
 
   // One block alone, then back.
   await openBlock(agent);
   check("a block with a window can still be shown alone, with all it has shown", await until(async () => (await page.locator(".pane").count()) === 0 && (await termText(agent)).includes("got:IN A WINDOW"), 5000));
+  await typeLine("typed alone");
+  check("and typed to there, as ever", await shows(agent, "got:TYPED ALONE"));
   await openBlock(desk);
   await until(async () => (await page.locator(".pane").count()) === 3, 6000);
   await page.locator(".block-header button:has-text('找視窗')").first().click();
@@ -1098,6 +1110,126 @@ try {
   await until(async () => (await panes()).length === 3, 5000);
   check("a windows block cannot be put in a window", (await fails("set_panes", { id: desk, panes: [{ blockId: desk, x: 0, y: 0, w: 400, h: 300 }], panX: 0, panY: 0 })) === "invalid");
   check("nor can a block that is not a windows block have windows", (await fails("set_panes", { id: agent, panes: [], panX: 0, panY: 0 })) === "invalid");
+
+  // === A split block: the area in cells, each worked in ====================
+  await page.locator(`.project-head:has-text("${firstProject}")`).hover();
+  await page.locator(`button[aria-label="在「${firstProject}」新增工作區塊"]`).click();
+  await modal().locator('.kind-option:has-text("多視窗")').click();
+  check("a split block asks for no folder, command or file", (await modal().locator('input[placeholder^="例如 C:"], #block-command, #block-file').count()) === 0);
+  await fillBlock({ name: "tiles" });
+  await modal().locator('button[type="submit"]').click();
+  await noModal();
+  const tiles = await blockId("tiles");
+  const tilesBlock = async () => (await blocks()).find((b) => b.id === tiles);
+  const cells = async () => (await tilesBlock()).cells;
+  const cell = (i) => page.locator(`.split-cell[data-index="${i}"]`);
+  const sessionsAtTiles = (await invoke("session_list")).length;
+  check("a split block starts as two empty halves", (await tilesBlock()).kind === "split" && (await tilesBlock()).layout === "halves" && (await cells()).join() === "," && (await page.locator(".split-cell .split-empty").count()) === 2);
+  check("it has no program and no state mark", (await rowState(tiles)) === "none");
+  await cell(0).locator("button:has-text('加入區塊')").click();
+  check("an empty cell offers the other blocks, not blocks that show blocks", (await menuItem("加入「agent-1」").count()) === 1 && (await menuItem("加入「tiles」").count()) === 0 && (await menuItem("加入「desk」").count()) === 0);
+  await menuItem("加入「agent-1」").click();
+  check("a block is shown in the cell", await until(async () => (await cells())[0] === agent && (await cell(0).locator(".terminal-host").isVisible()), 6000));
+  check("and nothing was started by that", (await invoke("session_list")).length === sessionsAtTiles);
+  await cell(0).locator(".terminal-view").click();
+  await page.keyboard.type("in a cell");
+  await page.keyboard.press("Enter");
+  check("its program is typed to in the cell", await shows(agent, "got:IN A CELL"));
+  const secondCell = await cell(1).boundingBox();
+  await drag(row(files), secondCell.x + secondCell.width / 2, secondCell.y + secondCell.height / 2);
+  check("a block dragged from the list is shown in the cell it is let go over", await until(async () => (await cells()).join() === `${agent},${files}`, 5000), String(await cells()));
+  check("files are managed in a cell as anywhere", await appears(cell(1).locator(".block-header button:has-text('新增檔案')")));
+  check("the cells fill the area between them", Math.abs((await cell(0).boundingBox()).width + (await cell(1).boundingBox()).width - (await page.locator(".split-area").boundingBox()).width) < 2);
+  await shot("19-split");
+
+  // Another layout, and its lines.
+  await page.locator(".layout-picker button[aria-label='四宮格']").click();
+  check("another layout keeps the blocks and adds empty cells", await until(async () => (await tilesBlock()).layout === "quad" && (await cells()).join() === `${agent},${files},,` && (await page.locator(".split-cell").count()) === 4, 5000), JSON.stringify(await tilesBlock()));
+  const splitArea = await page.locator(".split-area").boundingBox();
+  const upright = await page.locator(".split-line.line-x").boundingBox();
+  await page.mouse.move(upright.x + upright.width / 2, splitArea.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(upright.x + upright.width / 2 + 120, splitArea.y + 30, { steps: 6 });
+  await page.mouse.up();
+  const wanted = Math.round(500 + (120 / splitArea.width) * 1000);
+  check("a line between cells is dragged to divide the splitArea otherwise", await until(async () => Math.abs((await tilesBlock()).ratios[0] - wanted) <= 2 && (await tilesBlock()).ratios[1] === 500, 5000), JSON.stringify([(await tilesBlock()).ratios, wanted]));
+  check("and the cells follow it", Math.abs((await cell(0).boundingBox()).width - splitArea.width * ((await tilesBlock()).ratios[0] / 1000)) < 2);
+  const fromTitle = await center(cell(0).locator(".pane-name"));
+  const toCell = await cell(3).boundingBox();
+  await drag(cell(0).locator(".pane-name"), toCell.x + toCell.width / 2, toCell.y + toCell.height / 2);
+  check("a cell carried by its title to another changes places with it", await until(async () => (await cells()).join() === `,${files},,${agent}`, 5000), String(await cells()) + JSON.stringify(fromTitle));
+  check("and its program is still the one shown", (await cell(3).locator(".terminal-host").isVisible()) && (await termText(agent)).includes("got:IN A CELL"));
+
+  // A whiteboard in a cell is drawn on.
+  await cell(0).locator("button:has-text('加入區塊')").click();
+  await menuItem("加入「ideas」").click();
+  check("a whiteboard in a cell can be drawn on", await until(() => cell(0).locator(".excalidraw canvas").first().isVisible(), 30000));
+  await sleep(600);
+  const inCell = JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length;
+  const cb = await cell(0).locator(".excalidraw").boundingBox();
+  await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height - 60);
+  await page.keyboard.press("r");
+  await page.mouse.move(cb.x + cb.width / 2 - 40, cb.y + cb.height - 150);
+  await page.mouse.down();
+  await page.mouse.move(cb.x + cb.width / 2 + 40, cb.y + cb.height - 100, { steps: 6 });
+  await page.mouse.up();
+  check("what is drawn there is saved to its file", await until(() => JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length === inCell + 1, 8000));
+  await shot("19b-split-quad");
+
+  // A block that needs the user and is in a cell is gone to where it is.
+  await cell(2).locator("button:has-text('加入區塊')").click();
+  await menuItem("加入「claude-1」").click();
+  await until(async () => (await cells())[2] === claude, 5000);
+  await cell(1).locator(".pane-name").click();
+  await say('hook PermissionRequest {"tool_name":"Bash","tool_input":{"command":"npm test"}}');
+  check("a block in a cell that waits is counted", await until(async () => (await inboxCount()) === 1, 6000));
+  await page.keyboard.press("Control+Shift+A");
+  check("going to it stays on the split block and gives its cell the keyboard", await until(async () => (await workspace()).activeBlockId === tiles && (await cell(2).getAttribute("class")).includes("is-front"), 5000));
+  await say('hook Stop {"last_assistant_message":"Second turn done."}');
+  await cell(2).locator(".pane-name").click();
+
+  // Fewer cells: the later blocks are no longer shown, and nothing ends.
+  await page.locator(".layout-picker button[aria-label='左右']").click();
+  check("a layout with fewer cells keeps the first blocks", await until(async () => (await tilesBlock()).layout === "halves" && (await cells()).join() === `${ideas},${files}`, 5000), String(await cells()));
+  check("the programs no longer shown run on", (await invoke("session_list")).filter((x) => x.running).length === sessionsAtTiles);
+  await cell(1).locator(".pane-close:not(.pane-alone)").click();
+  check("a block taken out of its cell leaves the cell empty", await until(async () => (await cells()).join() === `${ideas},`, 5000) && (await blockId("files")) === files);
+  await cell(0).locator(".pane-alone").click();
+  check("a cell's own button goes to its block alone", await until(async () => (await workspace()).activeBlockId === ideas, 5000));
+  await openBlock(tiles);
+  await until(async () => (await page.locator(".split-cell").count()) === 2, 5000);
+  check("a block that shows blocks cannot be put in a cell", (await fails("set_split", { id: tiles, layout: "halves", cells: [desk, ""], ratios: [] })) === "invalid" && (await fails("set_split", { id: tiles, layout: "halves", cells: [tiles], ratios: [] })) === "invalid");
+  check("nor a split block on a monitoring board", (await fails("set_panes", { id: desk, panes: [{ blockId: tiles, x: 0, y: 0, w: 400, h: 300 }], panX: 0, panY: 0 })) === "invalid");
+  check("nor an unknown layout chosen", (await fails("set_split", { id: tiles, layout: "spiral", cells: [], ratios: [] })) === "invalid");
+
+  // === Focus mode ==========================================================
+  const focusOn = () => page.evaluate(() => document.documentElement.hasAttribute("data-focus"));
+  const wide = (await page.locator(".main").boundingBox()).width;
+  await page.keyboard.press("F11");
+  check("F11 leaves only the block: the list is put away", await until(async () => (await focusOn()) && !(await page.locator(".sidebar").isVisible()), 5000));
+  check("and the block takes the room", await until(async () => (await page.locator(".main").boundingBox()).width > wide + 200, 5000));
+  check("the window fills the screen", await until(() => page.evaluate(() => window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.height - 2), 5000), JSON.stringify(await page.evaluate(() => [window.innerWidth, screen.width, window.innerHeight, screen.height])));
+  await shot("20-focus");
+  await page.mouse.move(600, 300);
+  await page.mouse.move(600, 2);
+  check("the top edge shows the way out", await until(async () => (await page.locator(".focus-exit").boundingBox()).y >= 0, 3000));
+  await page.locator(".focus-exit").click();
+  check("which brings the list back", await until(async () => !(await focusOn()) && (await page.locator(".sidebar").isVisible()), 5000));
+  await page.locator(".sidebar-footer .focus-button").click();
+  check("the list's own button goes into focus mode too", await until(focusOn, 4000));
+  await page.keyboard.press("F11");
+  check("and F11 comes out of it", await until(async () => !(await focusOn()), 4000));
+  await until(() => page.evaluate(() => window.innerHeight < screen.height - 2), 5000);
+  await sleep(500);
+
+  // The split block is taken away again, so what follows finds things as before.
+  await row(tiles).click({ button: "right" });
+  await menuItem("刪除").click();
+  await modal().locator("button.danger").click();
+  await noModal();
+  check("deleting a split block ends nothing", (await blockId("tiles")) === undefined && (await invoke("session_list")).filter((x) => x.running).length === sessionsAtTiles);
+  await openBlock(desk);
+  await until(async () => (await page.locator(".pane").count()) === 3, 6000);
   const deskBefore = JSON.stringify(await deskBlock());
   await openBlock(extra);
 
@@ -1183,9 +1315,14 @@ try {
   await openBlock(desk);
   check("a windows block is as it was left", JSON.stringify(await deskBlock()) === deskBefore && (await until(async () => (await page.locator(".pane").count()) === 3, 6000)));
   check("its programs are not started by showing it", await appears(pane(agent).locator(".placeholder:has-text('尚未啟動')")) && !(await invoke("session_list")).some((s) => s.blockId === agent));
-  await pane(agent).locator(".placeholder button:has-text('啟動')").click();
-  check("and start from their window when asked", await shows(agent, "FAKE-AGENT ready"));
-  await shot("19-windows-restarted");
+  check("nor can they be started from the board", !(await pane(agent).locator("button:has-text('啟動')").first().isVisible()));
+  await pane(agent).locator(".pane-alone").click();
+  await until(async () => (await workspace()).activeBlockId === agent, 5000);
+  await startShown();
+  check("they are started from their own view", await shows(agent, "FAKE-AGENT ready"));
+  await openBlock(desk);
+  check("and are then watched on the board", await until(() => pane(agent).locator(".terminal-host").isVisible(), 6000));
+  await shot("19c-board-restarted");
   check("Flurry fetched nothing from the network", outside.length === 0, outside.slice(0, 5).join("\n      "));
 
   // A second launch brings this window forward instead of opening another.

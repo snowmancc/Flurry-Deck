@@ -22,6 +22,7 @@ import {
 import { activityOf, runningCount, useSessions } from "../state/sessions";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
 import { IconChevron, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
+import { useFocus } from "../lib/focus";
 import { ContextMenu, menuAt, type MenuEntry, type MenuItem, type MenuState } from "./Menu";
 
 declare const __APP_VERSION__: string;
@@ -246,9 +247,9 @@ export function Sidebar() {
       moving = true;
       const root = tree.current;
       if (!root) return;
-      // Over a windows block: letting go there gives the block a window.
+      // Over a block that shows other blocks: letting go there gives the block a window or a cell.
       const over = kind === "block" ? document.elementFromPoint(ev.clientX, ev.clientY) : null;
-      onWindows = over?.closest(".windows-canvas") ? { x: ev.clientX, y: ev.clientY } : null;
+      onWindows = over?.closest(".windows-canvas, .split-area") ? { x: ev.clientX, y: ev.clientY } : null;
       if (onWindows) {
         landing = null;
         setDrag({ kind, id, label, x: ev.clientX, y: ev.clientY, lineY: null });
@@ -399,6 +400,9 @@ export function Sidebar() {
         <span aria-hidden="true" title={`FlurryDeck ${__APP_VERSION__}「${CODENAME}」`}>
           Flurry {__APP_VERSION__}
         </span>
+        <button type="button" className="focus-button" title="只留工作區塊：全螢幕，並收起這份清單（F11）" onClick={() => void useFocus.getState().set(true)}>
+          專心
+        </button>
         <button type="button" className="theme-button" onClick={themeMenu}>
           外觀：{THEME_LABELS[choice]}
         </button>

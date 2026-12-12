@@ -103,6 +103,7 @@ pub fn run() {
             commands::move_block,
             commands::set_active_block,
             commands::set_panes,
+            commands::set_split,
             commands::block_set_resume,
             commands::session_start,
             commands::session_write,

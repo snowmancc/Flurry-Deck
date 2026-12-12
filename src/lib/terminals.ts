@@ -97,7 +97,8 @@ function entry(blockId: string): Entry {
   // The bell as the terminal understood it: titles are also ended with the
   // bell character, so the raw output cannot be searched for it.
   term.onBell(() => events.onBell(blockId));
-  term.onKey(() => events.onKey(blockId));
+  // Keys pressed where the terminal is only watched reach no one, and answer nothing.
+  term.onKey(() => !term.options.disableStdin && events.onKey(blockId));
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== "keydown" || !e.ctrlKey || e.altKey) return true;
     const key = e.key.toLowerCase();
@@ -124,9 +125,14 @@ function fitNow(e: Entry): void {
   }
 }
 
-/** Show a block's terminal inside `container`. Returns how to hide it. */
-export function mountTerminal(blockId: string, container: HTMLElement): () => void {
+/**
+ * Show a block's terminal inside `container`. Returns how to hide it.
+ * `watching`: it is looked at, not typed into (it can still be scrolled and copied from).
+ */
+export function mountTerminal(blockId: string, container: HTMLElement, watching = false): () => void {
   const e = entry(blockId);
+  e.term.options.disableStdin = watching;
+  e.term.options.cursorBlink = !watching;
   container.appendChild(e.el);
   if (!e.opened) {
     e.term.open(e.el);
@@ -135,7 +141,7 @@ export function mountTerminal(blockId: string, container: HTMLElement): () => vo
   fitNow(e);
   const observer = new ResizeObserver(() => fitNow(e));
   observer.observe(container);
-  e.term.focus();
+  if (!watching) e.term.focus();
   return () => {
     observer.disconnect();
     e.el.remove();

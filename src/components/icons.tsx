@@ -89,9 +89,18 @@ export const IconSwitch = () => (
   </Svg>
 );
 
+/** An area divided into cells. */
+export const IconSplit = () => (
+  <Svg width="14" height="14">
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M8 2.5v11M8 8h6" />
+  </Svg>
+);
+
 export function KindIcon({ kind }: { kind: string }) {
   if (kind === "directory") return <IconFolder />;
   if (kind === "whiteboard") return <IconBoard />;
   if (kind === "windows") return <IconWindows />;
+  if (kind === "split") return <IconSplit />;
   return <IconTerminal />;
 }

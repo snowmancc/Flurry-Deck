@@ -1,5 +1,6 @@
 /** A directory block: the folder's tree on the left, a read-only preview of the chosen file on the right. */
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -36,6 +37,7 @@ import {
 } from "../state/fileActions";
 import { useStore } from "../state/store";
 import { IconChevron, IconFile, IconFolder, KindIcon } from "./icons";
+import { Watching } from "../lib/watching";
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from "./Menu";
 
 interface DragState {
@@ -48,6 +50,8 @@ interface DragState {
 
 function Tree({ block, state }: { block: Block; state: DirState }) {
   const dirs = useDirs.getState();
+  /** Watched, not worked in: files are looked at, never made, renamed, moved or deleted. */
+  const watching = useContext(Watching);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -65,7 +69,9 @@ function Tree({ block, state }: { block: Block; state: DirState }) {
 
   const entryMenu = (e: MouseEvent, entry: Entry) => {
     dirs.select(block.id, entry);
-    const items: MenuItem[] = entry.isDir
+    const items: MenuItem[] = watching
+      ? []
+      : entry.isDir
       ? [
           { label: "新增檔案…", onSelect: () => void newFile(block.id, entry.path) },
           { label: "新增資料夾…", onSelect: () => void newFolder(block.id, entry.path) },
@@ -76,9 +82,13 @@ function Tree({ block, state }: { block: Block; state: DirState }) {
         ...items,
         { label: "在檔案總管顯示", onSelect: () => void revealEntry(block.id, entry.path) },
         { label: "複製路徑", onSelect: () => void copyPath(entry.path) },
-        { label: "重新命名…", onSelect: () => void renameEntry(block.id, entry) },
-        { label: "搬移到…", onSelect: () => void moveEntryElsewhere(block.id, entry, state.root) },
-        { label: "刪除…", danger: true, onSelect: () => void deleteEntry(block.id, entry) },
+        ...(watching
+          ? []
+          : [
+              { label: "重新命名…", onSelect: () => void renameEntry(block.id, entry) },
+              { label: "搬移到…", onSelect: () => void moveEntryElsewhere(block.id, entry, state.root) },
+              { label: "刪除…", danger: true, onSelect: () => void deleteEntry(block.id, entry) },
+            ]),
       ]),
     );
   };
@@ -87,8 +97,12 @@ function Tree({ block, state }: { block: Block; state: DirState }) {
   const rootMenu = (e: MouseEvent) =>
     setMenu(
       menuAt(e, [
-        { label: "新增檔案…", onSelect: () => void newFile(block.id, state.root) },
-        { label: "新增資料夾…", onSelect: () => void newFolder(block.id, state.root) },
+        ...(watching
+          ? []
+          : [
+              { label: "新增檔案…", onSelect: () => void newFile(block.id, state.root) },
+              { label: "新增資料夾…", onSelect: () => void newFolder(block.id, state.root) },
+            ]),
         { label: "在檔案總管顯示", onSelect: () => void revealEntry(block.id, state.root) },
         { label: "重新整理", onSelect: () => void dirs.refresh(block.id) },
       ]),
@@ -105,7 +119,7 @@ function Tree({ block, state }: { block: Block; state: DirState }) {
   };
 
   const startDrag = (e: ReactPointerEvent, entry: Entry) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || watching) return;
     const start = { x: e.clientX, y: e.clientY };
     let moving = false;
     let target: string | null = null;
@@ -149,8 +163,8 @@ function Tree({ block, state }: { block: Block; state: DirState }) {
     else if (e.key === "ArrowRight" && selected?.isDir && !isOpen) void dirs.toggle(block.id, selected.path);
     else if (e.key === "ArrowLeft" && isOpen) void dirs.toggle(block.id, selected.path);
     else if (e.key === "Enter" && selected?.isDir) void dirs.toggle(block.id, selected.path);
-    else if (e.key === "F2" && selected) void renameEntry(block.id, selected);
-    else if (e.key === "Delete" && selected) void deleteEntry(block.id, selected);
+    else if (e.key === "F2" && selected && !watching) void renameEntry(block.id, selected);
+    else if (e.key === "Delete" && selected && !watching) void deleteEntry(block.id, selected);
     else return;
     e.preventDefault();
   };
@@ -428,6 +442,7 @@ function FolderPane({ block, entry, state }: { block: Block; entry: Entry; state
 
 export function DirectoryView({ block }: { block: Block }) {
   const state = useDirs((s) => s.dirs[block.id]);
+  const watching = useContext(Watching);
   const openBlockDialog = useStore((s) => s.openBlockDialog);
 
   useEffect(() => {
@@ -452,18 +467,24 @@ export function DirectoryView({ block }: { block: Block }) {
         <span className="block-meta" title={block.cwd}>
           <span className="meta-cwd">{block.cwd}</span>
         </span>
-        <button className="ghost" disabled={!ready || Boolean(rootError)} onClick={() => void newFile(block.id, here)}>
-          新增檔案
-        </button>
-        <button className="ghost" disabled={!ready || Boolean(rootError)} onClick={() => void newFolder(block.id, here)}>
-          新增資料夾
-        </button>
+        {!watching && (
+          <button className="ghost" disabled={!ready || Boolean(rootError)} onClick={() => void newFile(block.id, here)}>
+            新增檔案
+          </button>
+        )}
+        {!watching && (
+          <button className="ghost" disabled={!ready || Boolean(rootError)} onClick={() => void newFolder(block.id, here)}>
+            新增資料夾
+          </button>
+        )}
         <button className="ghost" disabled={!ready} onClick={() => void useDirs.getState().refresh(block.id)}>
           重新整理
         </button>
-        <button className="ghost" onClick={() => openBlockDialog({ block })}>
-          設定
-        </button>
+        {!watching && (
+          <button className="ghost" onClick={() => openBlockDialog({ block })}>
+            設定
+          </button>
+        )}
       </header>
       {!ready ? (
         <div className="placeholder" />

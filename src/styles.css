@@ -876,7 +876,7 @@ input {
 
 .kind-options {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 6px;
 }
 
@@ -1716,4 +1716,182 @@ button.ghost.is-on {
 .send-at-once input {
   flex: none;
   width: auto;
+}
+
+/* ---- A split block: the area divided into cells ---- */
+
+.layout-picker {
+  display: flex;
+  gap: 2px;
+}
+
+.layout-picker button {
+  padding: 4px 5px;
+}
+
+.layout-picture {
+  position: relative;
+  display: block;
+  width: 22px;
+  height: 16px;
+}
+
+.layout-picture > span {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--bg-main);
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.55;
+}
+
+.layout-picker button.is-on .layout-picture > span {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.split-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-side);
+}
+
+.split-cell {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--bg-main);
+}
+
+.split-cell.is-front {
+  border-color: var(--accent-strong);
+}
+
+.split-cell.is-over {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.split-cell.is-carried {
+  opacity: 0.6;
+}
+
+.split-cell .pane-title {
+  border-radius: 0;
+}
+
+.split-cell .pane-body {
+  border-radius: 0;
+}
+
+.split-empty p {
+  color: var(--muted);
+}
+
+/* The lines between cells: wide enough to be caught, drawn thin. */
+.split-line {
+  position: absolute;
+  z-index: 3;
+}
+
+.split-line.line-x {
+  width: 9px;
+  margin-left: -4px;
+  cursor: col-resize;
+}
+
+.split-line.line-y {
+  height: 9px;
+  margin-top: -4px;
+  cursor: row-resize;
+}
+
+.split-line:hover,
+.split-area.is-dragging .split-line {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* While a line or a cell is dragged, what the cells show does not take the pointer. */
+.split-area.is-dragging .pane-body,
+.split-area.is-carrying .pane-body {
+  pointer-events: none;
+}
+
+/* A terminal that is only watched: no caret to suggest it can be typed into. */
+.terminal-view.is-watched .xterm-cursor-layer {
+  visibility: hidden;
+}
+
+/* ---- Focus mode: only the block being worked in ---- */
+
+html[data-focus] .app {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+html[data-focus] .sidebar {
+  display: none;
+}
+
+/* The way out: a strip along the top edge that shows its button when the pointer reaches it. */
+.focus-edge {
+  position: fixed;
+  z-index: 40;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  height: 6px;
+}
+
+.focus-exit {
+  position: absolute;
+  top: 0;
+  transform: translateY(-110%);
+  padding: 5px 14px;
+  border-radius: 0 0 8px 8px;
+  border-top: 0;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  transition: transform 120ms;
+}
+
+.focus-edge:hover .focus-exit,
+.focus-exit:focus-visible {
+  transform: translateY(0);
+}
+
+.focus-inbox {
+  position: fixed;
+  z-index: 40;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-color: var(--ok);
+  background: var(--bg-raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+}
+
+.focus-inbox.is-waiting {
+  border-color: var(--danger);
+}
+
+.focus-inbox.is-waiting .inbox-count {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+/* Where a block is only watched, it is not started or set up. */
+.placeholder-actions[hidden] {
+  display: none;
 }

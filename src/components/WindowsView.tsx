@@ -20,6 +20,7 @@ import {
   type Layout,
 } from "../lib/panes";
 import { AGENT_LABEL, needsMe, oneLine } from "../lib/attention";
+import { Watching } from "../lib/watching";
 import { selectBlock } from "../state/actions";
 import { activityOf, useSessions } from "../state/sessions";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
@@ -54,9 +55,11 @@ function StatusCard({ block, scale }: { block: Block; scale: number }) {
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 
 /**
- * A surface without edges on which other blocks of the workspace are shown as
- * windows that can be moved and sized. The windows are views of those blocks:
- * closing one takes nothing away from its block.
+ * The monitoring board: a surface without edges on which other blocks of the
+ * workspace are shown as windows that can be moved and sized, to be watched.
+ * Nothing is worked in here: a terminal takes no keys, a drawing is a picture,
+ * files are not changed. The windows are views of those blocks: closing one
+ * takes nothing away from its block, and each leads to its block's own view.
  */
 export function WindowsView({ block }: { block: Block }) {
   const config = useStore((s) => s.config);
@@ -152,7 +155,7 @@ export function WindowsView({ block }: { block: Block }) {
         .getState()
         .config.workspaces.flatMap((w) => blocksOf(w))
         .find((b) => b.id === blockId);
-      if (!dropped || dropped.kind === "windows") return;
+      if (!dropped || dropped.kind === "windows" || dropped.kind === "split") return;
       add(blockId, onSurface(x, y));
     });
     return () => setDropTarget(null);
@@ -313,7 +316,7 @@ export function WindowsView({ block }: { block: Block }) {
                     <button
                       className="ghost pane-close pane-alone"
                       aria-label={`單獨顯示「${shown.name}」`}
-                      title="到這個工作區塊自己的畫面"
+                      title="到這個工作區塊自己的畫面去操作"
                       onClick={() => {
                         const ws = activeWorkspace(useStore.getState().config);
                         if (ws) void selectBlock(ws.id, pane.blockId);
@@ -334,7 +337,9 @@ export function WindowsView({ block }: { block: Block }) {
                     {shown.kind === "cli" && layout.zoom <= CARD_ZOOM ? (
                       <StatusCard block={shown} scale={scale} />
                     ) : (
-                      <BlockView block={shown} still={scale !== 1} />
+                      <Watching.Provider value={true}>
+                        <BlockView block={shown} />
+                      </Watching.Provider>
                     )}
                   </div>
                   {EDGES.map((edges) => (
@@ -356,6 +361,7 @@ export function WindowsView({ block }: { block: Block }) {
           <div className="placeholder windows-empty">
             <h2>還沒有視窗</h2>
             <p>把左側的工作區塊拖進來，或在這裡按右鍵加入。視窗可以拖曳、調整大小，空白處可以拖曳移動整個版面。</p>
+            <p className="muted">監控板只用來看：要打字、畫圖或管理檔案，按視窗右上角的箭頭到那個工作區塊去。</p>
           </div>
         )}
       </div>

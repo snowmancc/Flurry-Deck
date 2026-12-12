@@ -5,7 +5,9 @@ import { BlockView } from "./components/BlockView";
 import { Dialogs } from "./components/Dialogs";
 import { Sidebar } from "./components/Sidebar";
 import type { AgentEvent, DirChanges } from "./lib/api";
+import { inbox, isWaiting } from "./lib/attention";
 import { flushBoards } from "./lib/board";
+import { useFocus } from "./lib/focus";
 import { terminalText } from "./lib/terminals";
 import { createProject, createWorkspace, goToNext } from "./state/actions";
 import { useDirs } from "./state/dirs";
@@ -66,6 +68,10 @@ export default function App() {
   const error = useStore((s) => s.error);
   const notice = useStore((s) => s.notice);
   const block = activeBlock(config);
+  const focused = useFocus((s) => s.on);
+  const agents = useSessions((s) => s.agents);
+  /** With the list put away, what needs the user is said in a corner instead. */
+  const needing = focused ? inbox(agents, allBlocks(config).map((b) => b.id)) : [];
 
   useEffect(() => {
     void useStore.getState().load();
@@ -76,6 +82,13 @@ export default function App() {
     const offAgent = listen<AgentEvent>("agent-event", (e) => useSessions.getState().agentEvent(e.payload));
     // Ctrl+Shift+A, wherever the keyboard is: on to the next block that needs the user.
     const onKey = (e: KeyboardEvent) => {
+      // F11, wherever the keyboard is: into focus mode and out of it.
+      if (e.key === "F11" && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) void useFocus.getState().toggle();
+        return;
+      }
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "a") return;
       e.preventDefault();
       e.stopPropagation();
@@ -164,6 +177,23 @@ export default function App() {
         )}
         {block ? <BlockView key={block.id} block={block} /> : <Welcome />}
       </main>
+      {focused && (
+        <div className="focus-edge">
+          <button className="focus-exit" onClick={() => void useFocus.getState().set(false)}>
+            離開專心模式（F11）
+          </button>
+        </div>
+      )}
+      {needing.length > 0 && (
+        <button
+          className={`focus-inbox${needing.some((id) => isWaiting(agents[id])) ? " is-waiting" : ""}`}
+          title="到下一個需要你的區塊（Ctrl+Shift+A）"
+          onClick={() => void goToNext()}
+        >
+          <span className="inbox-count">{needing.length}</span>
+          <span>個區塊需要你</span>
+        </button>
+      )}
       {error && (
         <div className="toast" role="alert">
           <span>{error}</span>

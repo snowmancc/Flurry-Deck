@@ -7,6 +7,7 @@
 //   resume     says how to go on with the conversation, as Claude Code does, and ends
 //   raw        from now on says exactly what it is given, key by key, until Ctrl+D
 //   hook E {…} runs the hook Flurry gave for event E, as Claude Code would, with these details
+//   status {…} runs the status line Flurry gave, as Claude Code would, with these figures, and says what it printed
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -23,6 +24,14 @@ function runHook(text) {
   const details = { hook_event_name: event, session_id: "0a1b2c3d-aaaa-bbbb-cccc-000000000001", ...(rest ? JSON.parse(rest) : {}) };
   const done = spawnSync(hook.command, hook.args, { input: JSON.stringify(details) });
   process.stdout.write(`hooked:${event}:${done.status}:${String(done.stdout).length}\n`);
+}
+
+function runStatus(text) {
+  const line = JSON.parse(readFileSync(settings, "utf8")).statusLine;
+  if (!line) return process.stdout.write("nostatus\n");
+  // Claude Code hands the command to a shell; here it is the program alone, quoted or not.
+  const done = spawnSync(line.command.replace(/^"(.*)"$/, "$1"), [], { input: text.slice("status ".length) });
+  process.stdout.write(`status:${done.status}:${String(done.stdout).trim()}\n`);
 }
 
 let line = "";
@@ -51,6 +60,7 @@ process.stdin.on("data", (chunk) => {
       return;
     }
     else if (text.startsWith("hook ") && settings) runHook(text);
+    else if (text.startsWith("status ") && settings) runStatus(text);
     else if (text === "resume") {
       process.stdout.write("\nResume this session with:\nclaude --resume 0a1b2c3d-1111-2222-3333-444455556666\n", () => process.exit(0));
     }

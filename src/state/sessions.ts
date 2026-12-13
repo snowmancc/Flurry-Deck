@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { ActivityTracker, IDLE, type Activity } from "../lib/activity";
-import { api, errorMessage, type AgentEvent, type SessionInfo } from "../lib/api";
+import { api, errorMessage, type AgentEvent, type AgentUsage, type SessionInfo } from "../lib/api";
 import { AGENT_LABEL, isWaiting, oneLine, type AgentInfo } from "../lib/attention";
 import { notifyUser } from "../lib/notify";
+import { heard, NO_LIMITS, type Limits } from "../lib/usage";
 import { findResume } from "../lib/resume";
 import { connectTerminal, disposeTerminal, setTerminalEvents, terminalTail } from "../lib/terminals";
 import { activeBlock, allBlocks, shownBlockIds, useStore } from "./store";
@@ -18,8 +19,15 @@ interface SessionsState {
   /** What the agent in a block last said about itself; only agents that say so are here. */
   agents: Record<string, AgentInfo>;
 
+  /** Each block's conversation as its agent last told of it. */
+  usage: Record<string, AgentUsage>;
+  /** The account's allowances as last heard from any agent. */
+  limits: Limits;
+
   /** An agent said something about itself. */
   agentEvent(event: AgentEvent): void;
+  /** An agent said how much it has used. */
+  agentUsage(usage: AgentUsage): void;
   /** The user gave the block their attention: a finished turn there is no longer news. */
   attend(blockId: string): void;
   /** Pick up sessions that are already running (after the view reloads). */
@@ -112,6 +120,15 @@ export const useSessions = create<SessionsState>((set, get) => {
     busy: {},
     activity: {},
     agents: {},
+    usage: {},
+    limits: NO_LIMITS,
+
+    agentUsage(usage) {
+      // The allowances are the account's, whichever program tells of them; the rest is one program's own.
+      const limits = heard(get().limits, usage, Date.now());
+      const current = get().sessions[usage.blockId]?.id === usage.sessionId;
+      set({ limits, usage: current ? { ...get().usage, [usage.blockId]: usage } : get().usage });
+    },
 
     agentEvent(event) {
       const { blockId } = event;
@@ -200,6 +217,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         busy: without(get().busy, blockId),
         activity: without(get().activity, blockId),
         agents: without(get().agents, blockId),
+        usage: without(get().usage, blockId),
       });
       disposeTerminal(blockId);
     },

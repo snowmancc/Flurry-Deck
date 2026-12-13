@@ -73,8 +73,11 @@ pub fn run() {
                 .ok()
                 .is_some_and(|exe| std::fs::write(&hook_settings, agent::settings(&exe)).is_ok());
             let handle = app.handle().clone();
-            agent::listen(hook_dir.clone(), move |event| {
-                let _ = handle.emit("agent-event", event);
+            agent::listen(hook_dir.clone(), move |word| {
+                let _ = match word {
+                    agent::Word::Event(event) => handle.emit("agent-event", event),
+                    agent::Word::Usage(usage) => handle.emit("agent-usage", usage),
+                };
             });
             let (loaded, unreadable) = config::load(&config_path);
             app.manage(AppState {

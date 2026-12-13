@@ -5,7 +5,7 @@ import { AnnotateView } from "./components/AnnotateView";
 import { BlockView } from "./components/BlockView";
 import { Dialogs } from "./components/Dialogs";
 import { Sidebar } from "./components/Sidebar";
-import type { AgentEvent, DirChanges, Listed } from "./lib/api";
+import type { AgentEvent, AgentUsage, DirChanges, Listed } from "./lib/api";
 import { useAnnotate } from "./lib/annotate";
 import { inbox, isWaiting } from "./lib/attention";
 import { flushBoards } from "./lib/board";
@@ -85,6 +85,7 @@ export default function App() {
       useSessions.getState().sessionExited(e.payload.id, e.payload.code),
     );
     const offAgent = listen<AgentEvent>("agent-event", (e) => useSessions.getState().agentEvent(e.payload));
+    const offUsage = listen<AgentUsage>("agent-usage", (e) => useSessions.getState().agentUsage(e.payload));
     // Ctrl+Shift+A, wherever the keyboard is: on to the next block that needs the user.
     const onKey = (e: KeyboardEvent) => {
       // F11, wherever the keyboard is: into focus mode and out of it.
@@ -147,6 +148,7 @@ export default function App() {
     return () => {
       void offExit.then((off) => off());
       void offAgent.then((off) => off());
+      void offUsage.then((off) => off());
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("focus", onFocus);
       void offDir.then((off) => off());

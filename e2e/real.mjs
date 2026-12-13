@@ -870,6 +870,50 @@ try {
   await say('hook Stop {"last_assistant_message":"Second turn done."}');
   await hasState(claude, "done");
 
+  // === How much the agents have used ========================================
+  // Claude Code hands its figures to the program that writes its status line;
+  // the stand-in does the same with figures of the test's own.
+  {
+    const shownBefore = (await workspace()).activeBlockId;
+    const box = page.locator(".usage-box");
+    const figures = (over) =>
+      JSON.stringify({
+        session_id: "0a1b2c3d-aaaa-bbbb-cccc-000000000001",
+        model: { id: "stand-in", display_name: "Stand-in" },
+        cost: { total_cost_usd: 1.25 },
+        context_window: { used_percentage: 47.6, total_input_tokens: 95200, context_window_size: 200000 },
+        ...over,
+      });
+    const inTwoHours = Math.floor(Date.now() / 1000) + 2 * 3600 + 40;
+    check("nothing is said of the account's allowances until an agent tells of them", (await box.count()) === 0);
+    await say(`status ${figures({ rate_limits: { five_hour: { used_percentage: 62, resets_at: inTwoHours }, seven_day: { used_percentage: 34.2, resets_at: inTwoHours + 4 * 86400 } } })}`);
+    check("the agent's status line is written by Flurry", await shows(claude, "status:0:Stand-in"), (await termText(claude)).slice(-200));
+    check("and says the model's name only: the figures are shown once each, elsewhere", /status:0:Stand-in\s*$/.test((await termText(claude)).trimEnd()), (await termText(claude)).slice(-120));
+    check("the allowances are shown under the list", await appears(box) && (await box.locator(".usage-row").count()) === 2);
+    check("five hours and the week, each with how much is used", (await box.locator(".usage-row:has-text('5 小時') .usage-percent").innerText()) === "62%" && (await box.locator(".usage-row:has-text('本週') .usage-percent").innerText()) === "34%");
+    check("and when the nearer one starts afresh, and how fresh the figures are", /2 小時.*後重置・剛剛更新/.test(await box.locator(".usage-note").innerText()), await box.locator(".usage-note").innerText());
+    check("a figure well within its allowance is not marked", (await box.locator(".usage-row.is-warn, .usage-row.is-danger").count()) === 0);
+    await openBlock(claude);
+    const chip = page.locator(".block-header .usage-chip");
+    check("the block's heading says how full its conversation's window is", (await appears(chip)) && (await chip.innerText()) === "上下文 48%");
+    check("with the tokens and the estimate behind it", /95\.2k \/ 200k tokens[\s\S]*US\$1\.25/.test(await chip.getAttribute("title")), await chip.getAttribute("title"));
+    await shot("22-usage");
+    // An agent that says nothing of the allowances (not yet answered, or an account without them) leaves them as they were.
+    await say(`status ${figures({ context_window: { used_percentage: 91, total_input_tokens: 182000, context_window_size: 200000 } })}`);
+    check("a window that is nearly full is marked", await until(async () => (await chip.innerText()) === "上下文 91%" && (await chip.getAttribute("class")).includes("is-danger"), 5000));
+    check("and the allowances stay as last heard", (await box.locator(".usage-row:has-text('5 小時') .usage-percent").innerText()) === "62%");
+    await say(`status ${figures({ rate_limits: { five_hour: { used_percentage: 93, resets_at: inTwoHours } } })}`);
+    check("an allowance that is nearly used up is marked", await until(async () => (await box.locator(".usage-row.is-danger:has-text('5 小時') .usage-percent").count()) === 1 && (await box.locator(".usage-row:has-text('5 小時') .usage-percent").innerText()) === "93%", 5000));
+    check("news of one allowance leaves the other", (await box.locator(".usage-row:has-text('本週') .usage-percent").innerText()) === "34%");
+    await say(`status ${figures({ rate_limits: { five_hour: { used_percentage: 5, resets_at: Math.floor(Date.now() / 1000) - 60 }, seven_day: { used_percentage: 34.2, resets_at: inTwoHours + 4 * 86400 } } })}`);
+    check("an allowance whose time has passed is not shown as if it still stood", await until(async () => (await box.locator(".usage-row").count()) === 1 && (await box.locator(".usage-row:has-text('本週')").count()) === 1, 5000));
+    check("a status line changes nothing of the agent's state", (await rowState(claude)) !== "working");
+    // As it was: the block that was shown, the agent's turn done and not yet looked at.
+    await openBlock(shownBefore);
+    await say('hook Stop {"last_assistant_message":"Second turn done."}');
+    await hasState(claude, "done");
+  }
+
   // === A drawing given to an agent ==========================================
   // The stand-in says exactly what reaches it; the clipboard is still the test's own.
   const sendButton = page.locator(".block-header .send-button");

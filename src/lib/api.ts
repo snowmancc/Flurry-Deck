@@ -164,6 +164,26 @@ export interface AgentEvent {
   resume: string | null;
 }
 
+/** How much of an allowance is used, 0 to 100, and when it starts afresh (seconds since 1970). */
+export interface UsageLimit {
+  percent: number;
+  resetsAt: number | null;
+}
+
+/** How much an agent has used, as it tells its status line. What it did not say is null. */
+export interface AgentUsage {
+  blockId: string;
+  /** The terminal session it came from. */
+  sessionId: string;
+  model: string;
+  contextPercent: number | null;
+  contextTokens: number | null;
+  contextSize: number | null;
+  costUsd: number | null;
+  fiveHour: UsageLimit | null;
+  sevenDay: UsageLimit | null;
+}
+
 export interface BoardFile {
   content: string;
   /** When the file was last changed, to notice other programs' changes. */

@@ -61,7 +61,58 @@ pub struct AgentEvent {
     pub resume: Option<String>,
 }
 
-/// When started as a hook: leave the report and say so. Never fails, never prints.
+/// How much an agent has used, as it tells the program that writes its status line.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub block_id: String,
+    pub session_id: String,
+    pub model: String,
+    /// How full this conversation's window is, 0 to 100, counted the way the agent does.
+    pub context_percent: Option<f64>,
+    /// What is in the window now, and how much it holds, in tokens.
+    pub context_tokens: Option<u64>,
+    pub context_size: Option<u64>,
+    /// What this conversation would have cost at list price, in US dollars.
+    pub cost_usd: Option<f64>,
+    /// The account's allowance over five hours and over seven days; None when the agent did not say.
+    pub five_hour: Option<Limit>,
+    pub seven_day: Option<Limit>,
+}
+
+/// How much of an allowance is used, 0 to 100, and when it starts afresh (seconds since 1970).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    pub percent: f64,
+    pub resets_at: Option<u64>,
+}
+
+/// What reaches Flurry from an agent's side.
+#[derive(Debug, PartialEq)]
+pub enum Word {
+    Event(AgentEvent),
+    Usage(Usage),
+}
+
+/// The event name a status line's figures are left under.
+const STATUS: &str = "StatusLine";
+
+/// Whether these are the details a status line is given, not a hook's.
+fn is_status(payload: &Value) -> bool {
+    payload["hook_event_name"].is_null() && (payload["context_window"].is_object() || payload["rate_limits"].is_object() || payload["cost"].is_object())
+}
+
+/// The line shown under the agent's input, in place of one the user may have
+/// set up themselves: the model's name and no more. The figures are shown by
+/// Flurry itself, once each: the allowances under the list, the window in the
+/// block's heading.
+fn status_line(payload: &Value) -> String {
+    payload["model"]["display_name"].as_str().unwrap_or_default().trim().to_string()
+}
+
+/// When started as a hook: leave the report and say so. Never fails; prints
+/// only when it is the agent's status line that is asked for.
 pub fn run_as_hook() -> bool {
     let args: Vec<String> = std::env::args().collect();
     let at = args.iter().position(|a| a == "--hook");
@@ -75,10 +126,19 @@ pub fn run_as_hook() -> bool {
     let mut text = String::new();
     let _ = std::io::stdin().take(MOST).read_to_string(&mut text);
     let payload: Option<Value> = serde_json::from_str(&text).ok();
-    let event = at
-        .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| payload.as_ref().and_then(|p| p["hook_event_name"].as_str().map(str::to_string)))
-        .unwrap_or_default();
+    // The status line is asked for without a word to tell it by: its details do that.
+    let status = at.is_none() && payload.as_ref().is_some_and(is_status);
+    let event = if status {
+        STATUS.to_string()
+    } else {
+        at.and_then(|i| args.get(i + 1).cloned())
+            .or_else(|| payload.as_ref().and_then(|p| p["hook_event_name"].as_str().map(str::to_string)))
+            .unwrap_or_default()
+    };
+    if status {
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), "{}", status_line(payload.as_ref().unwrap_or(&Value::Null)));
+    }
     if let (Some(dir), Ok(block)) = (dir, std::env::var(ENV_BLOCK)) {
         let report = Report { block, session: std::env::var(ENV_SESSION).unwrap_or_default(), event, payload };
         let _ = leave(Path::new(&dir), &report);
@@ -111,7 +171,41 @@ pub fn settings(exe: &Path) -> String {
         }
         hooks.insert(event.to_string(), json!([entry]));
     }
-    serde_json::to_string_pretty(&json!({ "hooks": hooks })).unwrap_or_default()
+    serde_json::to_string_pretty(&json!({ "hooks": hooks, "statusLine": { "type": "command", "command": status_command(exe) } }))
+        .unwrap_or_default()
+}
+
+/// This program as the agent's status line. It is given no word to go by (it
+/// knows a status line by what it is handed), so the command is the program
+/// alone. Claude Code hands the command to a shell, Git Bash or PowerShell,
+/// and the two do not agree on how a path with spaces is written: so the
+/// path is given in its short form, which has none. Where there is no short
+/// form it is quoted, which Git Bash runs.
+fn status_command(exe: &Path) -> String {
+    let plain = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let program = plain(exe);
+    if !program.chars().any(char::is_whitespace) {
+        return program;
+    }
+    match short_path(exe).map(|p| plain(&p)) {
+        Some(short) if !short.chars().any(char::is_whitespace) => short,
+        _ => format!("\"{program}\""),
+    }
+}
+
+#[cfg(windows)]
+fn short_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut out = vec![0u16; 1024];
+    // SAFETY: both buffers are valid for the lengths given, and the input ends in a zero.
+    let len = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(wide.as_ptr(), out.as_mut_ptr(), out.len() as u32) } as usize;
+    (len > 0 && len < out.len()).then(|| PathBuf::from(std::ffi::OsString::from_wide(&out[..len])))
+}
+
+#[cfg(not(windows))]
+fn short_path(_path: &Path) -> Option<PathBuf> {
+    None
 }
 
 /// The command with Flurry's hooks added, when it starts Claude Code and
@@ -165,7 +259,35 @@ fn meaning(event: &str, payload: &Value) -> Option<(&'static str, String)> {
     })
 }
 
-fn interpret(report: Report) -> Option<AgentEvent> {
+fn limit(of: &Value) -> Option<Limit> {
+    let percent = of["used_percentage"].as_f64()?;
+    Some(Limit { percent: percent.clamp(0.0, 100.0), resets_at: of["resets_at"].as_u64() })
+}
+
+fn usage(report: Report) -> Usage {
+    let p = report.payload.unwrap_or(Value::Null);
+    let window = &p["context_window"];
+    Usage {
+        block_id: report.block,
+        session_id: report.session,
+        model: p["model"]["display_name"].as_str().unwrap_or_default().trim().to_string(),
+        context_percent: window["used_percentage"].as_f64().map(|v| v.clamp(0.0, 100.0)),
+        context_tokens: window["total_input_tokens"].as_u64(),
+        context_size: window["context_window_size"].as_u64(),
+        cost_usd: p["cost"]["total_cost_usd"].as_f64().filter(|c| *c >= 0.0),
+        five_hour: limit(&p["rate_limits"]["five_hour"]),
+        seven_day: limit(&p["rate_limits"]["seven_day"]),
+    }
+}
+
+fn interpret(report: Report) -> Option<Word> {
+    if report.event == STATUS {
+        return Some(Word::Usage(usage(report)));
+    }
+    event(report).map(Word::Event)
+}
+
+fn event(report: Report) -> Option<AgentEvent> {
     let payload = report.payload.unwrap_or(Value::Null);
     let (state, message) = meaning(&report.event, &payload)?;
     let id = text(&payload, "session_id");
@@ -179,7 +301,7 @@ fn interpret(report: Report) -> Option<AgentEvent> {
 }
 
 /// The reports waiting in the folder, oldest first; each is taken away as it is read.
-pub fn collect(dir: &Path) -> Vec<AgentEvent> {
+pub fn collect(dir: &Path) -> Vec<Word> {
     let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<PathBuf> = read
         .flatten()
@@ -198,7 +320,7 @@ pub fn collect(dir: &Path) -> Vec<AgentEvent> {
 
 /// Make the folder ready (what was left from another time is of no use now)
 /// and hand on whatever arrives in it from then on.
-pub fn listen(dir: PathBuf, tell: impl Fn(AgentEvent) + Send + 'static) {
+pub fn listen(dir: PathBuf, tell: impl Fn(Word) + Send + 'static) {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     std::thread::spawn(move || loop {
@@ -218,7 +340,7 @@ mod tests {
     }
 
     fn state(event: &str, payload: Value) -> Option<(&'static str, String)> {
-        interpret(report(event, payload)).map(|e| (e.state, e.message))
+        super::event(report(event, payload)).map(|e| (e.state, e.message))
     }
 
     #[test]
@@ -250,17 +372,17 @@ mod tests {
         assert_eq!(state("SomethingNew", json!({})), None);
         // Details that could not be read still tell what the event's name tells.
         let bare = Report { block: "b".into(), session: "s".into(), event: "PostToolUse".into(), payload: None };
-        assert_eq!(interpret(bare).unwrap().state, "working");
+        assert_eq!(super::event(bare).unwrap().state, "working");
     }
 
     #[test]
     fn the_conversation_can_be_gone_on_with_from_any_event() {
         let id = "1f2e3d4c-5b6a-4789-8abc-def012345678";
-        let e = interpret(report("SessionStart", json!({"session_id": id}))).unwrap();
+        let e = super::event(report("SessionStart", json!({"session_id": id}))).unwrap();
         assert_eq!(e.resume.as_deref(), Some("claude --resume 1f2e3d4c-5b6a-4789-8abc-def012345678"));
         assert!(crate::launch::is_resume(e.resume.as_deref().unwrap()));
-        assert_eq!(interpret(report("Stop", json!({"session_id": "x; calc"}))).unwrap().resume, None);
-        assert_eq!(interpret(report("Stop", json!({}))).unwrap().resume, None);
+        assert_eq!(super::event(report("Stop", json!({"session_id": "x; calc"}))).unwrap().resume, None);
+        assert_eq!(super::event(report("Stop", json!({}))).unwrap().resume, None);
     }
 
     #[test]
@@ -290,6 +412,39 @@ mod tests {
     }
 
     #[test]
+    fn a_status_line_is_known_by_what_it_is_handed_and_gives_the_usage() {
+        let handed = json!({
+            "session_id": "abc",
+            "model": {"id": "x", "display_name": " Opus "},
+            "cost": {"total_cost_usd": 1.25},
+            "context_window": {"used_percentage": 47.6, "total_input_tokens": 95200, "context_window_size": 200000},
+            "rate_limits": {"five_hour": {"used_percentage": 62.0, "resets_at": 1790000000u64}, "seven_day": {"used_percentage": null}}
+        });
+        assert!(is_status(&handed));
+        assert!(!is_status(&json!({"hook_event_name": "Stop", "cost": {}})));
+        assert!(!is_status(&json!({"session_id": "abc"})));
+        assert_eq!(status_line(&handed), "Opus");
+        let Some(Word::Usage(u)) = interpret(report(STATUS, handed)) else { panic!("not usage") };
+        assert_eq!((u.block_id.as_str(), u.session_id.as_str(), u.model.as_str()), ("b", "s", "Opus"));
+        assert_eq!((u.context_percent, u.context_tokens, u.context_size, u.cost_usd), (Some(47.6), Some(95200), Some(200000), Some(1.25)));
+        assert_eq!(u.five_hour, Some(Limit { percent: 62.0, resets_at: Some(1790000000) }));
+        // An allowance the agent did not give a figure for is not one that is at nought.
+        assert_eq!(u.seven_day, None);
+        // Early in a conversation, and for accounts without allowances, most of it is missing.
+        let Some(Word::Usage(bare)) = interpret(report(STATUS, json!({"context_window": {"used_percentage": null}}))) else { panic!() };
+        assert_eq!((bare.context_percent, bare.five_hour.clone(), bare.cost_usd), (None, None, None));
+        assert_eq!(status_line(&json!({"context_window": {}})), "");
+    }
+
+    #[test]
+    fn the_status_line_command_is_run_by_either_shell() {
+        let parsed: Value = serde_json::from_str(&settings(Path::new(r"C:\tools\flurry.exe"))).unwrap();
+        assert_eq!(parsed["statusLine"], json!({"type": "command", "command": "C:/tools/flurry.exe"}));
+        // A path with spaces that has no short form (it does not exist) is quoted.
+        assert_eq!(status_command(Path::new(r"Q:\no such\flurry.exe")), "\"Q:/no such/flurry.exe\"");
+    }
+
+    #[test]
     fn reports_are_read_in_order_and_taken_away() {
         let dir = tempfile::tempdir().unwrap();
         leave(dir.path(), &report("UserPromptSubmit", json!({}))).unwrap();
@@ -297,7 +452,13 @@ mod tests {
         leave(dir.path(), &report("Stop", json!({"last_assistant_message": "ok"}))).unwrap();
         std::fs::write(dir.path().join("half.part"), "{").unwrap();
         std::fs::write(dir.path().join("0-junk.json"), "not json").unwrap();
-        let got: Vec<&str> = collect(dir.path()).iter().map(|e| e.state).collect::<Vec<_>>();
+        let got: Vec<&str> = collect(dir.path())
+            .iter()
+            .map(|w| match w {
+                Word::Event(e) => e.state,
+                Word::Usage(_) => "usage",
+            })
+            .collect();
         assert_eq!(got, vec!["working", "done"]);
         assert!(collect(dir.path()).is_empty());
         // What is not yet whole is left for later; what cannot be read is not kept.

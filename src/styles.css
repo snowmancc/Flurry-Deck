@@ -2278,3 +2278,89 @@ html[data-focus] .sidebar {
   color: var(--accent);
   transition: none;
 }
+
+/* ---- How much the agents have used ---- */
+
+.usage-box {
+  display: grid;
+  gap: 4px;
+  flex: none;
+  margin: 0 8px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+
+.usage-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.usage-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ok);
+}
+
+.usage-percent {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.usage-row.is-warn .usage-bar > span {
+  background: var(--warn);
+}
+
+.usage-row.is-danger .usage-bar > span {
+  background: var(--danger);
+}
+
+.usage-row.is-warn .usage-percent {
+  color: var(--warn);
+}
+
+.usage-row.is-danger .usage-percent {
+  color: var(--danger);
+}
+
+.usage-note {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-chip {
+  flex: none;
+  padding: 1px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage-chip.is-warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.usage-chip.is-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}

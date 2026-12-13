@@ -24,6 +24,7 @@ import { useChanges } from "../state/changes";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
 import { IconChevron, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
 import { useAnnotate } from "../lib/annotate";
+import { UsageBox } from "./UsageBox";
 import { useFocus } from "../lib/focus";
 import { ContextMenu, menuAt, type MenuEntry, type MenuItem, type MenuState } from "./Menu";
 
@@ -408,6 +409,7 @@ export function Sidebar() {
           <kbd>Ctrl+Shift+A</kbd>
         </button>
       )}
+      <UsageBox />
       <footer className="sidebar-footer">
         <span aria-hidden="true" title={`FlurryDeck ${__APP_VERSION__}「${CODENAME}」`}>
           Flurry {__APP_VERSION__}

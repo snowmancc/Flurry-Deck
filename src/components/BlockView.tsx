@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { Block } from "../lib/api";
 import { commandLabel } from "../lib/presets";
 import { focusTerminal, mountTerminal } from "../lib/terminals";
+import { conversationDetail, level } from "../lib/usage";
 import { Watching } from "../lib/watching";
 import { restartBlock, stopBlock } from "../state/actions";
 import { useSessions } from "../state/sessions";
@@ -87,6 +88,9 @@ function CliView({ block }: { block: Block }) {
   const watching = useContext(Watching);
 
   const running = Boolean(session?.running);
+  /** What the program running now last said of its conversation. */
+  const told = useSessions((s) => s.usage[block.id]);
+  const used = running && told?.sessionId === session?.id ? told : undefined;
   /** The running program was started from settings that have since changed. */
   const stale = running && session !== undefined && (session.cwd !== block.cwd || session.command !== block.command);
   /** Nothing has been started here since Flurry opened: that is for the user to ask. */
@@ -104,6 +108,11 @@ function CliView({ block }: { block: Block }) {
           <span className="meta-command">{commandLabel(block.command)}</span>
           <span className="meta-cwd">{block.cwd}</span>
         </span>
+        {used && used.contextPercent !== null && (
+          <span className={`usage-chip is-${level(used.contextPercent)}`} title={conversationDetail(used)}>
+            上下文 {Math.round(used.contextPercent)}%
+          </span>
+        )}
         <span className={`status-chip${running ? " is-running" : ""}${error ? " is-error" : ""}`}>{status}</span>
         {running && !watching && (
           <button className="ghost" disabled={busy} onClick={() => void stopBlock(block)}>

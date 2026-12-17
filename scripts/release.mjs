@@ -14,9 +14,18 @@ const conf = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"),
 const name = conf.productName;
 const version = conf.version ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 
+// Programs are started directly, not through a shell: each argument reaches
+// them as it is, spaces and all.
 function run(command, args, options = {}) {
-  const done = spawnSync(command, args, { cwd: root, stdio: "inherit", shell: true, ...options });
+  const done = spawnSync(command, args, { cwd: root, stdio: "inherit", ...options });
+  if (done.error) console.error(done.error.message);
   if (done.status !== 0) process.exit(done.status ?? 1);
+}
+
+/** This process's environment, without the variables named. Names are matched without regard to case, as Windows does. */
+function envWithout(...names) {
+  const drop = new Set(names.map((n) => n.toLowerCase()));
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !drop.has(key.toLowerCase())));
 }
 
 // Where the compiler would write this computer's folders into the program, it writes these instead.
@@ -24,7 +33,9 @@ const remap = [
   [homedir(), "~"],
   [root, "flurry"],
 ].map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
-run("npx", ["tauri", "build"], { env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: remap.join("\x1f") } });
+// The Tauri command line is a Node script: run with this Node, it needs no shell (`npx` on Windows would).
+const tauri = join(root, "node_modules", "@tauri-apps", "cli", "tauri.js");
+run(process.execPath, [tauri, "build"], { env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: remap.join("\x1f") } });
 
 // The program is one file with everything in it: the zip is that file under the product's name.
 const release = join(root, "src-tauri", "target", "release");
@@ -39,6 +50,12 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, name), { recursive: true });
 copyFileSync(exe, join(out, name, `${name}.exe`));
 const zip = join(out, `${name}_${version}_x64-portable.zip`);
-run("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${join(out, name)}' -DestinationPath '${zip}' -Force`]);
+// Windows PowerShell finds its own modules (Compress-Archive among them) only
+// where it expects them: a PSModulePath left by another shell, such as
+// PowerShell 7 or Git Bash, hides them. It is left out.
+const quoted = (path) => `'${path.replace(/'/g, "''")}'`;
+run("powershell", ["-NoProfile", "-NonInteractive", "-Command", `Compress-Archive -Path ${quoted(join(out, name))} -DestinationPath ${quoted(zip)} -Force`], {
+  env: envWithout("PSModulePath"),
+});
 rmSync(join(out, name), { recursive: true, force: true });
 console.log(`\nPortable: ${zip}`);

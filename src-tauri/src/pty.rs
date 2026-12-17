@@ -14,6 +14,24 @@ pub type OnExit = Box<dyn FnOnce(String, Option<u32>) + Send>;
 
 /// Output kept so a re-attached view can show what it missed.
 const SCROLLBACK: usize = 512 * 1024;
+/// What is kept may grow this much past `SCROLLBACK` before it is cut back:
+/// cutting moves everything kept, and doing it for every read of a busy
+/// program costs more than the room.
+const SLACK: usize = SCROLLBACK / 2;
+
+/// Keep `bytes` after what is kept.
+fn keep(scrollback: &mut Vec<u8>, bytes: &[u8]) {
+    scrollback.extend_from_slice(bytes);
+    if scrollback.len() > SCROLLBACK + SLACK {
+        let cut = scrollback.len() - SCROLLBACK;
+        scrollback.drain(..cut);
+    }
+}
+
+/// What a re-attached view is shown: the last `SCROLLBACK` bytes, as before.
+fn replay(scrollback: &[u8]) -> &[u8] {
+    &scrollback[scrollback.len().saturating_sub(SCROLLBACK)..]
+}
 
 #[derive(Default)]
 struct Output {
@@ -78,7 +96,7 @@ impl Sessions {
         {
             let mut out = s.output.lock().unwrap();
             if !out.scrollback.is_empty() {
-                sink(&out.scrollback);
+                sink(replay(&out.scrollback));
             }
             out.sink = Some(sink);
         }
@@ -167,11 +185,7 @@ impl Sessions {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let mut out = output.lock().unwrap();
-                        out.scrollback.extend_from_slice(&buf[..n]);
-                        if out.scrollback.len() > SCROLLBACK {
-                            let cut = out.scrollback.len() - SCROLLBACK;
-                            out.scrollback.drain(..cut);
-                        }
+                        keep(&mut out.scrollback, &buf[..n]);
                         let alive = out.sink.as_ref().map(|s| s(&buf[..n])).unwrap_or(false);
                         if !alive {
                             out.sink = None;
@@ -257,6 +271,30 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// A re-attached view is shown the last of the output, as much as before,
+    /// though what is kept is cut back only now and then.
+    #[test]
+    fn what_is_replayed_is_the_last_of_the_output() {
+        let mut kept = Vec::new();
+        let mut all = Vec::new();
+        let mut cuts = 0;
+        for i in 0..400u32 {
+            let chunk: Vec<u8> = (0..8192u32).map(|j| ((i * 31 + j) % 251) as u8).collect();
+            let before = kept.len();
+            keep(&mut kept, &chunk);
+            if kept.len() < before + chunk.len() {
+                cuts += 1;
+            }
+            all.extend_from_slice(&chunk);
+            assert!(kept.len() <= SCROLLBACK + SLACK);
+            assert_eq!(replay(&kept), &all[all.len().saturating_sub(SCROLLBACK)..]);
+        }
+        // 3.2 MB through a 512 KB window: one cut per 256 KB that comes,
+        // not one for each of the 400 reads.
+        assert!(cuts > 0 && cuts <= all.len() / SLACK, "{cuts}");
+        assert_eq!(replay(b"short"), b"short");
+    }
 
     fn spawn(block: &str, program: &str, args: &[&str]) -> Spawn {
         Spawn {

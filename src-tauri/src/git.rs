@@ -105,8 +105,15 @@ fn git(dir: &Path) -> Command {
     command
 }
 
+thread_local! {
+    /// How many times git was started from this thread: each start costs
+    /// tens of milliseconds on Windows, and the tests keep them few.
+    static RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Run git in `dir`, reading at most `most` bytes of what it prints.
 fn run(dir: &Path, args: &[&str], most: usize) -> Result<Ran, Problem> {
+    RUNS.with(|r| r.set(r.get() + 1));
     let mut child = git(dir).args(args).spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             Problem::NoGit
@@ -231,8 +238,18 @@ fn base(folder: &Path) -> Result<String, Problem> {
     if ran.ok {
         return Ok("HEAD".to_string());
     }
+    empty_tree(folder)
+}
+
+/// The empty tree, as this repository names it (its name depends on the hash it uses).
+fn empty_tree(folder: &Path) -> Result<String, Problem> {
     let empty = output(folder, &["hash-object", "-t", "tree", "--stdin"], 4096)?;
     Ok(String::from_utf8_lossy(&empty.out).trim().to_string())
+}
+
+/// Whether `git status --branch` says there is no commit yet.
+fn unborn(status: &[u8]) -> bool {
+    String::from_utf8_lossy(status).split('\0').any(|t| t == "# branch.oid (initial)")
 }
 
 /// One changed file.
@@ -392,11 +409,34 @@ fn parse_numstat(out: &[u8]) -> HashMap<String, (Option<u64>, Option<u64>, bool)
 /// The changes in `folder`, compared with the last commit; staged or not is
 /// the same here. Files already in the repository come first, as they are
 /// what is worked on; past `LIST_MOST` the rest are only counted.
-pub fn list(folder: &Path) -> Result<(Repo, Listing), Problem> {
+///
+/// `known` is where the folder's repository was found last time: it is not
+/// asked for again, so a look is two runs of git. Should looking with it
+/// fail, the repository is looked for anew.
+pub fn list(folder: &Path, known: Option<&Repo>) -> Result<(Repo, Listing), Problem> {
+    if !folder.is_dir() {
+        return Err(Problem::Missing);
+    }
+    if let Some(known) = known {
+        match look(folder, known) {
+            Ok(listing) => return Ok((known.clone(), listing)),
+            Err(Problem::Timeout) => return Err(Problem::Timeout),
+            Err(_) => {}
+        }
+    }
     let repo = repo(folder)?;
-    let status = output(folder, &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", "."], 64 * 1024 * 1024)?;
+    let listing = look(folder, &repo)?;
+    Ok((repo, listing))
+}
+
+fn look(folder: &Path, repo: &Repo) -> Result<Listing, Problem> {
+    let status = output(
+        folder,
+        &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--", "."],
+        64 * 1024 * 1024,
+    )?;
     let mut entries = parse_status(&status.out);
-    let base = base(folder)?;
+    let base = if unborn(&status.out) { empty_tree(folder)? } else { "HEAD".to_string() };
     let numstat = output(
         folder,
         &["diff", &base, "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--", "."],
@@ -438,7 +478,7 @@ pub fn list(folder: &Path) -> Result<(Repo, Listing), Problem> {
             }
         })
         .collect();
-    Ok((repo, Listing { files, total }))
+    Ok(Listing { files, total })
 }
 
 /// One line of a file's differences.
@@ -683,7 +723,7 @@ mod tests {
         r.write("brand-new.md", b"# t\n\nbody");
         r.write("pic.bin", &[0, 1, 2, 3]);
 
-        let (_, listing) = list(r.path()).unwrap();
+        let (_, listing) = list(r.path(), None).unwrap();
         assert_eq!(
             kinds(&listing),
             vec![
@@ -719,9 +759,9 @@ mod tests {
         r.write("a.txt", b"a\n");
         r.commit();
         r.write("a.txt", b"b\n");
-        assert_eq!(list(r.path()).unwrap().1.total, 1);
+        assert_eq!(list(r.path(), None).unwrap().1.total, 1);
         r.commit();
-        assert_eq!(list(r.path()).unwrap().1, Listing::default());
+        assert_eq!(list(r.path(), None).unwrap().1, Listing::default());
     }
 
     #[test]
@@ -739,7 +779,7 @@ mod tests {
         r.git(&["mv", "outside.txt", "game/moved-in.txt"]);
 
         let folder = r.path().join("game");
-        let (repo, listing) = list(&folder).unwrap();
+        let (repo, listing) = list(&folder, None).unwrap();
         assert_eq!(repo.prefix, "game/");
         assert_eq!(
             kinds(&listing),
@@ -769,7 +809,7 @@ mod tests {
         r.commit();
         r.write("說明 文件.md", b"y\n");
         r.write("新資料夾/角色.gd", b"z\n");
-        let (_, listing) = list(r.path()).unwrap();
+        let (_, listing) = list(r.path(), None).unwrap();
         assert_eq!(
             kinds(&listing),
             vec![("說明 文件.md".to_string(), "modified"), ("新資料夾/角色.gd".to_string(), "untracked")]
@@ -783,7 +823,7 @@ mod tests {
         r.write("first.txt", b"1\n2\n");
         r.write("staged.txt", b"s\n");
         r.git(&["add", "staged.txt"]);
-        let (_, listing) = list(r.path()).unwrap();
+        let (_, listing) = list(r.path(), None).unwrap();
         assert_eq!(
             kinds(&listing),
             vec![("staged.txt".to_string(), "added"), ("first.txt".to_string(), "untracked")]
@@ -804,7 +844,7 @@ mod tests {
             // Look no higher than the temporary folder.
             let saved = std::env::var_os("GIT_CEILING_DIRECTORIES");
             unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", &ceiling) };
-            let got = list(&plain_dir).map(|_| ());
+            let got = list(&plain_dir, None).map(|_| ());
             match saved {
                 Some(v) => unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", v) },
                 None => unsafe { std::env::remove_var("GIT_CEILING_DIRECTORIES") },
@@ -812,7 +852,7 @@ mod tests {
             got
         };
         assert_eq!(got, Err(Problem::NotRepo));
-        assert_eq!(list(&dir.path().join("gone")).map(|_| ()), Err(Problem::Missing));
+        assert_eq!(list(&dir.path().join("gone"), None).map(|_| ()), Err(Problem::Missing));
     }
 
     #[test]
@@ -893,7 +933,7 @@ mod tests {
         for i in 0..LIST_MOST + 5 {
             r.write(&format!("node_modules/pkg{i}.js"), b"x");
         }
-        let (_, listing) = list(r.path()).unwrap();
+        let (_, listing) = list(r.path(), None).unwrap();
         assert_eq!((listing.total, listing.files.len()), (LIST_MOST + 6, LIST_MOST));
         assert_eq!(listing.files[0].path, "tracked.txt");
     }
@@ -924,7 +964,7 @@ mod tests {
         r.write("a.txt", b"b\n");
         let _ = fs::remove_file(&marker);
 
-        let (_, listing) = list(r.path()).unwrap();
+        let (_, listing) = list(r.path(), None).unwrap();
         assert!(listing.files.iter().any(|f| f.path == "a.txt"));
         let d = diff(r.path(), "a.txt", None).unwrap();
         assert!(d.lines.iter().any(|l| l.kind == "add" && l.text == "b"));
@@ -942,9 +982,61 @@ mod tests {
         let index = r.path().join(".git").join("index");
         let before = fs::metadata(&index).unwrap().modified().unwrap();
         std::thread::sleep(Duration::from_millis(50));
-        list(r.path()).unwrap();
+        list(r.path(), None).unwrap();
         diff(r.path(), "a.txt", None).unwrap();
         assert_eq!(fs::metadata(&index).unwrap().modified().unwrap(), before);
+    }
+
+    /// Looking again with the repository already found takes two runs of
+    /// git, and gives the same list.
+    #[test]
+    fn a_repository_already_found_is_looked_at_with_two_runs() {
+        let r = TestRepo::new();
+        r.write("a.txt", b"a\n");
+        r.commit();
+        r.write("a.txt", b"b\n");
+        r.write("new.txt", b"n\n");
+        let (repo, first) = list(r.path(), None).unwrap();
+        let before = RUNS.with(|c| c.get());
+        let (again, second) = list(r.path(), Some(&repo)).unwrap();
+        assert_eq!(RUNS.with(|c| c.get()) - before, 2);
+        assert_eq!((again, second), (repo, first));
+    }
+
+    /// A repository with no commit yet is told by `status` itself.
+    #[test]
+    fn no_commit_yet_is_told_by_status() {
+        let r = TestRepo::new();
+        r.write("staged.txt", b"s\n");
+        r.git(&["add", "staged.txt"]);
+        let (repo, _) = list(r.path(), None).unwrap();
+        let before = RUNS.with(|c| c.get());
+        let (_, listing) = list(r.path(), Some(&repo)).unwrap();
+        // status, the empty tree's name, and diff.
+        assert_eq!(RUNS.with(|c| c.get()) - before, 3);
+        assert_eq!((listing.files[0].kind, listing.files[0].added), ("added", Some(1)));
+        assert!(unborn(b"# branch.oid (initial)\0# branch.head main\0"));
+        assert!(!unborn(b"# branch.oid 0123abcd\0# branch.head main\0"));
+    }
+
+    /// What was found before no longer holds: it is looked for anew.
+    #[test]
+    fn a_repository_that_is_gone_is_looked_for_again() {
+        let r = TestRepo::new();
+        r.write("a.txt", b"a\n");
+        r.commit();
+        let (repo, _) = list(r.path(), None).unwrap();
+        fs::remove_dir_all(r.path().join(".git")).unwrap();
+        let saved = std::env::var_os("GIT_CEILING_DIRECTORIES");
+        let ceiling = r.path().parent().unwrap().to_string_lossy().to_string();
+        unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", &ceiling) };
+        let got = list(r.path(), Some(&repo)).map(|_| ());
+        match saved {
+            Some(v) => unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", v) },
+            None => unsafe { std::env::remove_var("GIT_CEILING_DIRECTORIES") },
+        }
+        assert_eq!(got, Err(Problem::NotRepo));
+        assert_eq!(list(&r.path().join("gone"), Some(&repo)).map(|_| ()), Err(Problem::Missing));
     }
 
     #[test]

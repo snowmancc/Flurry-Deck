@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 const QUIET: Duration = Duration::from_millis(300);
 /// …but looked at at least this often while they keep coming.
 const LONGEST: Duration = Duration::from_millis(1500);
+/// How long where a folder's repository is, once found, is taken as known.
+const FIND_AGAIN: Duration = Duration::from_secs(30);
 
 /// The list as the view is told it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -137,6 +139,8 @@ impl ChangesState {
             last: last.clone(),
             git_watchers: Vec::new(),
             watching_folder: folder_watcher.is_some(),
+            repo: None,
+            found_at: None,
         };
         std::thread::spawn(move || worker.run(rx, emit));
         let _ = tx.send(Wake::Look);
@@ -175,6 +179,9 @@ struct Worker {
     /// Whether the folder itself is watched; if it was not there at first,
     /// it is tried again on each look.
     watching_folder: bool,
+    /// Where the folder's repository was found, and when.
+    repo: Option<git::Repo>,
+    found_at: Option<Instant>,
 }
 
 impl Worker {
@@ -192,9 +199,21 @@ impl Worker {
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
-            let result = git::list(&self.folder);
-            if let Ok((repo, _)) = &result {
-                self.follow(repo);
+            // Where the repository is was found before; it is looked for
+            // anew now and then, in case a repository was made or moved.
+            if self.found_at.is_some_and(|at| at.elapsed() > FIND_AGAIN) {
+                self.repo = None;
+            }
+            let result = git::list(&self.folder, self.repo.as_ref());
+            match &result {
+                Ok((repo, _)) => {
+                    if self.repo.is_none() {
+                        self.found_at = Some(Instant::now());
+                    }
+                    self.repo = Some(repo.clone());
+                    self.follow(repo);
+                }
+                Err(_) => self.repo = None,
             }
             if !self.watching_folder && retry_folder.is_none() {
                 retry_folder = watch(&self.folder, None, self.wake.clone());

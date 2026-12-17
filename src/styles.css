@@ -554,18 +554,25 @@ input {
   align-items: center;
   justify-content: space-between;
   height: 52px;
-  padding: 0 14px;
+  padding: 0 10px 0 14px;
+  white-space: nowrap;
   border-top: 1px solid var(--line);
   color: var(--faint);
   font-size: 12px;
 }
 
 .sidebar-footer button {
-  padding: 2px 8px;
+  padding: 2px 6px;
   border-color: transparent;
   background: none;
   color: var(--muted);
   font-size: 12px;
+}
+
+.sidebar-footer .shortcuts-button {
+  display: flex;
+  align-items: center;
+  padding: 3px 5px;
 }
 
 /* ---- Menus ---- */
@@ -834,6 +841,73 @@ input {
   font-size: 17px;
   font-weight: 600;
   color: var(--text-strong);
+}
+
+/* The table of shortcuts. */
+.modal.is-wide {
+  width: min(760px, 100%);
+}
+
+.shortcut-groups {
+  columns: 2 320px;
+  column-gap: 28px;
+}
+
+.shortcut-group {
+  break-inside: avoid;
+  margin-bottom: 16px;
+}
+
+.shortcut-group dl {
+  margin: 0;
+}
+
+.shortcut-group dd {
+  margin: 0;
+}
+
+.shortcut-group h3 {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.shortcut-row dt {
+  white-space: nowrap;
+}
+
+.shortcut-row kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg-raised);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+}
+
+.shortcut-plus {
+  margin: 0 3px;
+  color: var(--faint);
+}
+
+.shortcut-row dd {
+  color: var(--text);
+  font-size: 13px;
 }
 
 .modal p + p {

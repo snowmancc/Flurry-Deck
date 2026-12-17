@@ -105,6 +105,14 @@ export const IconSplit = () => (
   </Svg>
 );
 
+/** A keyboard: the shortcuts. */
+export const IconKeyboard = () => (
+  <Svg width="15" height="15">
+    <rect x="1.25" y="3.75" width="13.5" height="8.5" rx="1.5" />
+    <path d="M4 6.5h.01M6.67 6.5h.01M9.33 6.5h.01M12 6.5h.01M5 9.5h6" strokeWidth="1.6" />
+  </Svg>
+);
+
 export function KindIcon({ kind }: { kind: string }) {
   if (kind === "directory") return <IconFolder />;
   if (kind === "whiteboard") return <IconBoard />;

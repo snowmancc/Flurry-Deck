@@ -857,6 +857,26 @@ try {
   await page.keyboard.press("Control+Shift+A");
   check("with nothing left it says so and stays", await appears(page.locator("text=沒有其他需要你的區塊")) && (await workspace()).activeBlockId === claude);
   check("and that goes away by itself", await until(async () => (await page.locator("text=沒有其他需要你的區塊").count()) === 0, 6000));
+  check("the way back is not shown in the list, only kept for the key", (await page.locator(".sidebar").innerText()).includes("回到「") === false);
+  await page.keyboard.press("Control+Shift+B");
+  check("Ctrl+Shift+B goes back to the block the user was taken from", await until(async () => (await workspace()).activeBlockId === shell, 5000));
+  await page.keyboard.press("Control+Shift+B");
+  check("and once more leads to where that was asked from", await until(async () => (await workspace()).activeBlockId === claude, 5000));
+  await openBlock(shell);
+  await until(async () => (await workspace()).activeBlockId === shell, 4000);
+  await page.keyboard.press("Control+Shift+B");
+  check("having gone back by themselves there is nowhere left to go back to", (await appears(page.locator("text=沒有要回去的區塊"))) && (await workspace()).activeBlockId === shell);
+  await until(async () => (await page.locator("text=沒有要回去的區塊").count()) === 0, 6000);
+  await openBlock(claude);
+  // The shortcuts are looked up in a table, opened from the foot of the list.
+  await page.locator(".shortcuts-button").click();
+  const table = page.locator(".modal[aria-label='快捷鍵']");
+  check("the table of shortcuts opens", await appears(table));
+  const listed = await table.innerText().catch(() => "");
+  check("it lists the shortcuts that work anywhere, the way back among them", ["Ctrl", "Shift", "B", "回到跳過去之前的地方", "F11", "到下一個需要你的區塊"].every((t) => listed.includes(t)), listed.slice(0, 200));
+  await shot("23-shortcuts");
+  await page.keyboard.press("Escape");
+  check("and Esc closes it", await until(async () => (await table.count()) === 0, 3000));
   await say('hook PreToolUse {"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?"}]}}');
   check("a question shows as a question", await hasState(claude, "question"));
   await page.locator(".terminal-view").click();
@@ -1351,6 +1371,17 @@ try {
   check("what is drawn there is saved to its file", await until(() => JSON.parse(boardText("ideas.excalidraw")).elements.filter((e) => !e.isDeleted).length === inCell + 1, 8000));
   await shot("19b-split-quad");
 
+  // Taken from a cell to a block shown by itself, the way back is to that cell.
+  await cell(1).locator(".pane-name").click();
+  await say('hook PermissionRequest {"tool_name":"Bash","tool_input":{"command":"npm test"}}');
+  await until(async () => (await inboxCount()) === 1, 6000);
+  await page.keyboard.press("Control+Shift+A");
+  check("a block that waits outside the split block is shown by itself", await until(async () => (await workspace()).activeBlockId === claude, 5000));
+  await page.keyboard.press("Control+Shift+B");
+  check("going back returns to the split block and the cell that had the keyboard", await until(async () => (await workspace()).activeBlockId === tiles && ((await cell(1).getAttribute("class")) ?? "").includes("is-front"), 5000), await cell(1).getAttribute("class").catch(() => "none"));
+  await say('hook PostToolUse {"tool_name":"Bash"}');
+  await hasState(claude, "working");
+
   // A block that needs the user and is in a cell is gone to where it is.
   await cell(2).locator("button:has-text('加入區塊')").click();
   await menuItem("加入「claude-1」").click();
@@ -1360,6 +1391,8 @@ try {
   check("a block in a cell that waits is counted", await until(async () => (await inboxCount()) === 1, 6000));
   await page.keyboard.press("Control+Shift+A");
   check("going to it stays on the split block and gives its cell the keyboard", await until(async () => (await workspace()).activeBlockId === tiles && (await cell(2).getAttribute("class")).includes("is-front"), 5000));
+  await page.keyboard.press("Control+Shift+B");
+  check("going back gives the keyboard to the cell that had it", await until(async () => (await workspace()).activeBlockId === tiles && (await cell(1).getAttribute("class")).includes("is-front") && !(await cell(2).getAttribute("class")).includes("is-front"), 5000));
   await say('hook Stop {"last_assistant_message":"Second turn done."}');
   await cell(2).locator(".pane-name").click();
 

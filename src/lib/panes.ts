@@ -125,6 +125,11 @@ export function focusPane(blockId: string): void {
   focuser?.(blockId);
 }
 
+/** The block in the front cell of the split block on screen, if any. */
+export function frontCell(): string | null {
+  return document.querySelector<HTMLElement>(".split-cell.is-front")?.dataset.block ?? null;
+}
+
 /** At this size or smaller a terminal cannot be read: its window shows a card of its state instead. */
 export const CARD_ZOOM = 40;
 

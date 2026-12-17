@@ -3,11 +3,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type BlockKind } from "../lib/api";
 import { boardFileName } from "../lib/board";
 import { folderName, PRESETS } from "../lib/presets";
+import { keysLabel, SHORTCUTS } from "../lib/shortcuts";
 import { useSessions } from "../state/sessions";
 import { useStore, type BlockRequest, type ConfirmRequest, type NameRequest } from "../state/store";
 import { KindIcon } from "./icons";
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -26,7 +27,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal${wide ? " is-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
         {children}
       </div>
@@ -314,10 +315,47 @@ function BlockDialog({ request }: { request: BlockRequest }) {
   );
 }
 
+/** Every shortcut, by where it works, for the user to look up. */
+function ShortcutsDialog() {
+  const close = useStore((s) => s.closeDialog);
+  return (
+    <Modal title="快捷鍵" onClose={close} wide>
+      <div className="shortcut-groups">
+        {SHORTCUTS.map((group) => (
+          <section key={group.where} className="shortcut-group">
+            <h3>{group.where}</h3>
+            <dl>
+              {group.shortcuts.map((s) => (
+                <div key={keysLabel(s.keys)} className="shortcut-row">
+                  <dt aria-label={keysLabel(s.keys)}>
+                    {s.keys.map((k, i) => (
+                      <span key={i}>
+                        {i > 0 && <span className="shortcut-plus">+</span>}
+                        <kbd>{k}</kbd>
+                      </span>
+                    ))}
+                  </dt>
+                  <dd>{s.what}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+      <div className="modal-actions">
+        <button className="primary" onClick={close}>
+          知道了
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog);
   if (!dialog) return null;
   if (dialog.type === "confirm") return <ConfirmDialog request={dialog.request} resolve={dialog.resolve} />;
   if (dialog.type === "name") return <NameDialog request={dialog.request} resolve={dialog.resolve} />;
+  if (dialog.type === "shortcuts") return <ShortcutsDialog />;
   return <BlockDialog request={dialog.request} />;
 }

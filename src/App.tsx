@@ -11,7 +11,7 @@ import { inbox, isWaiting } from "./lib/attention";
 import { flushBoards } from "./lib/board";
 import { useFocus } from "./lib/focus";
 import { terminalText } from "./lib/terminals";
-import { createProject, createWorkspace, goToNext } from "./state/actions";
+import { createProject, createWorkspace, goBack, goToNext } from "./state/actions";
 import { useChanges } from "./state/changes";
 import { useDirs } from "./state/dirs";
 import { useSessions } from "./state/sessions";
@@ -100,6 +100,13 @@ export default function App() {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) useAnnotate.getState().show();
+        return;
+      }
+      // Ctrl+Shift+B, wherever the keyboard is: back to where the user was before going to one.
+      if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) void goBack();
         return;
       }
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "a") return;

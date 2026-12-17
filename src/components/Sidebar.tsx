@@ -22,7 +22,7 @@ import {
 import { activityOf, runningCount, useSessions } from "../state/sessions";
 import { useChanges } from "../state/changes";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
-import { IconChevron, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
+import { IconChevron, IconKeyboard, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
 import { useAnnotate } from "../lib/annotate";
 import { UsageBox } from "./UsageBox";
 import { useFocus } from "../lib/focus";
@@ -419,6 +419,15 @@ export function Sidebar() {
         </button>
         <button type="button" className="focus-button" title="只留工作區塊：全螢幕，並收起這份清單（F11）" onClick={() => void useFocus.getState().set(true)}>
           專心
+        </button>
+        <button
+          type="button"
+          className="shortcuts-button"
+          aria-label="快捷鍵"
+          title="快捷鍵一覽"
+          onClick={() => useStore.getState().showShortcuts()}
+        >
+          <IconKeyboard />
         </button>
         <button type="button" className="theme-button" onClick={themeMenu}>
           外觀：{THEME_LABELS[choice]}

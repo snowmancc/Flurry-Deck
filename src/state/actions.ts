@@ -1,9 +1,11 @@
 /** What the user can do to workspaces, projects and blocks, with the questions each asks first. */
 import { api, type Block, type Project, type Workspace } from "../lib/api";
 import { nextNeeding } from "../lib/attention";
-import { focusPane } from "../lib/panes";
+import { placeToReturnTo, samePlace, type Place } from "../lib/back";
+import { focusPane, frontCell } from "../lib/panes";
 import { focusTerminal } from "../lib/terminals";
 import { runningCount, useSessions } from "./sessions";
+import { useBack } from "./back";
 import { activeBlock, allBlocks, blocksOf, useStore } from "./store";
 
 const store = () => useStore.getState();
@@ -79,6 +81,25 @@ export function toggleProject(project: Project): Promise<boolean> {
   return store().apply(() => api.setProjectCollapsed(project.id, !project.collapsed));
 }
 
+/** Where the user is: the block on screen and, in a split block, its front cell. */
+function here(): Place | null {
+  const config = store().config;
+  const shown = activeBlock(config);
+  if (!shown || !config.activeWorkspaceId) return null;
+  const front = shown.kind === "split" ? frontCell() : null;
+  const cell = front && (shown.cells ?? []).includes(front) ? front : null;
+  return { workspaceId: config.activeWorkspaceId, blockId: shown.id, cell };
+}
+
+/** Say something for a moment. */
+function say(said: string): void {
+  store().setNotice(said);
+  setTimeout(() => store().notice === said && store().setNotice(null), 2500);
+}
+
+/** Where the last jump left the user, to tell jumping on from having moved by themselves. */
+let lastLanded: Place | null = null;
+
 /**
  * Bring a block before the user: in its window when the windows block on
  * screen has one for it, by itself otherwise; in another workspace if need be.
@@ -86,12 +107,21 @@ export function toggleProject(project: Project): Promise<boolean> {
 export async function goToBlock(blockId: string): Promise<void> {
   const ws = store().config.workspaces.find((w) => blocksOf(w).some((b) => b.id === blockId));
   if (!ws) return;
+  const from = here();
   if (store().config.activeWorkspaceId !== ws.id) await switchWorkspace(ws.id);
   const shown = activeBlock(store().config);
   // In a cell of the split block on screen it can be worked in where it is. A
   // monitoring board is only for watching: from there the block is shown by itself.
   if (shown?.kind === "split" && (shown.cells ?? []).includes(blockId)) focusPane(blockId);
   else if (shown?.id !== blockId) await selectBlock(ws.id, blockId);
+  const after = activeBlock(store().config);
+  const landed: Place | null = after
+    ? { workspaceId: ws.id, blockId: after.id, cell: after.kind === "split" && (after.cells ?? []).includes(blockId) ? blockId : null }
+    : null;
+  if (from && landed) {
+    useBack.getState().set(placeToReturnTo(useBack.getState().origin, lastLanded, from, landed));
+    lastLanded = landed;
+  }
   lastGoneTo = { id: blockId, since: useSessions.getState().agents[blockId]?.since };
   useSessions.getState().attend(blockId);
   setTimeout(() => focusTerminal(blockId), 80);
@@ -110,12 +140,36 @@ export async function goToNext(): Promise<boolean> {
   const from = shown && shown.kind !== "windows" && shown.kind !== "split" ? shown.id : last;
   const next = nextNeeding(agents, ids, from);
   if (!next) {
-    const said = "沒有其他需要你的區塊。";
-    store().setNotice(said);
-    setTimeout(() => store().notice === said && store().setNotice(null), 2500);
+    say("沒有其他需要你的區塊。");
     return false;
   }
   await goToBlock(next);
+  return true;
+}
+
+/**
+ * Back to where the user was before being taken to a block that needs them:
+ * the block that was on screen and, in a split block, the cell that had the
+ * keyboard. Asking again leads to where this was asked from. False when there
+ * is nowhere to go back to.
+ */
+export async function goBack(): Promise<boolean> {
+  const origin = useBack.getState().origin;
+  const ws = origin && store().config.workspaces.find((w) => w.id === origin.workspaceId);
+  const from = here();
+  if (!origin || !ws || !blocksOf(ws).some((b) => b.id === origin.blockId) || samePlace(from, origin)) {
+    useBack.getState().set(null);
+    say("沒有要回去的區塊。");
+    return false;
+  }
+  if (store().config.activeWorkspaceId !== ws.id) await switchWorkspace(ws.id);
+  if (activeBlock(store().config)?.id !== origin.blockId) await selectBlock(ws.id, origin.blockId);
+  useBack.getState().set(from);
+  // Back at their work, the user is no longer on a round of the blocks that need them.
+  lastLanded = null;
+  // A split block just brought on screen has to be there before its cell can be given the keyboard.
+  const target = origin.cell;
+  setTimeout(() => (target ? focusPane(target) : focusTerminal(origin.blockId)), 80);
   return true;
 }
 

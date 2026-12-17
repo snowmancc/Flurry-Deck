@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "flurry"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "arboard",
  "notify",

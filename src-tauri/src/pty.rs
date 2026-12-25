@@ -51,6 +51,8 @@ pub struct Spawn {
     pub block_id: String,
     /// The block's start command, as the user wrote it.
     pub command: String,
+    /// The mark of the system prompt the program is given; empty for none.
+    pub prompt_mark: String,
     pub program: String,
     pub args: Vec<String>,
     /// Set for the program besides what it gets anyway.
@@ -160,6 +162,7 @@ impl Sessions {
             command: spec.command,
             running: true,
             exit_code: None,
+            prompt_mark: spec.prompt_mark,
         };
 
         {
@@ -300,6 +303,7 @@ mod tests {
         Spawn {
             block_id: block.into(),
             command: String::new(),
+            prompt_mark: String::new(),
             program: program.into(),
             args: args.iter().map(|s| s.to_string()).collect(),
             env: Vec::new(),

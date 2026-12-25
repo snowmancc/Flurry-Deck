@@ -15,7 +15,11 @@ const args = process.argv.slice(2);
 // The settings Flurry adds for Claude Code are taken out of what is shown.
 const at = args.indexOf("--settings");
 const settings = at >= 0 ? args.splice(at, 2)[1] : null;
+// So is the system prompt: it is said on a line of its own what it holds.
+const promptAt = args.indexOf("--append-system-prompt-file");
+const promptFile = promptAt >= 0 ? args.splice(promptAt, 2)[1] : null;
 process.stdout.write(`FAKE-AGENT ready cwd=${process.cwd()} args=${JSON.stringify(args)}${settings ? " hooks=yes" : ""}\n`);
+if (promptFile) process.stdout.write(`prompt:${readFileSync(promptFile, "utf8").trim().replace(/\n/g, "/")}\n`);
 
 function runHook(text) {
   const [, event, rest] = /^hook (\w+)\s*(.*)$/.exec(text);

@@ -376,6 +376,35 @@ pub fn set_block_resume(config: &mut AppConfig, id: &str, resume: &str) -> AppRe
     Ok(())
 }
 
+/// Which system prompt the block's agent is started with; empty for none.
+/// Only a CLI block has one; the others keep none.
+pub fn set_block_prompt(config: &mut AppConfig, id: &str, prompt: &str) -> AppResult<()> {
+    let block = block_mut(config, id)?;
+    block.prompt = match prompt.trim() {
+        name if block.kind == KIND_CLI && !name.is_empty() => crate::prompts::check_name(name)?,
+        _ => String::new(),
+    };
+    Ok(())
+}
+
+/// Keep which text the block's conversation goes by; empty for none.
+pub fn set_block_prompt_held(config: &mut AppConfig, id: &str, mark: &str) -> AppResult<()> {
+    let block = block_mut(config, id)?;
+    if block.kind != KIND_CLI || mark.len() > 16 || !mark.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::invalid("這不是系統提示詞的記號"));
+    }
+    block.prompt_held = mark.to_string();
+    Ok(())
+}
+
+/// A system prompt has another name: the blocks that use it go on using it.
+pub fn rename_prompt(config: &mut AppConfig, from: &str, to: &str) {
+    let blocks = config.workspaces.iter_mut().flat_map(|w| w.projects.iter_mut()).flat_map(|p| p.blocks.iter_mut());
+    for block in blocks.filter(|b| b.prompt == from) {
+        block.prompt = to.to_string();
+    }
+}
+
 pub fn delete_block(config: &mut AppConfig, id: &str) -> AppResult<()> {
     let ws = workspace_of_block(config, id)?;
     for project in &mut ws.projects {
@@ -617,6 +646,35 @@ mod tests {
         assert_eq!(c.active_workspace_id, None);
         assert_eq!(delete_workspace(&mut c, &a).unwrap_err().kind, "not_found");
         assert_eq!(set_active_workspace(&mut c, &a).unwrap_err().kind, "not_found");
+    }
+
+    #[test]
+    fn a_block_uses_a_system_prompt_by_name() {
+        let (mut c, _w, p1, p2, dir) = setup();
+        let (a, b, other) = (cli(&mut c, &p1, "a", &dir), cli(&mut c, &p2, "b", &dir), cli(&mut c, &p2, "c", &dir));
+        set_block_prompt(&mut c, &a, " 小步提交 ").unwrap();
+        set_block_prompt(&mut c, &b, "小步提交").unwrap();
+        set_block_prompt(&mut c, &other, "別的").unwrap();
+        assert_eq!(set_block_prompt(&mut c, &a, "a/b").unwrap_err().kind, "invalid");
+        rename_prompt(&mut c, "小步提交", "小步");
+        let of = |c: &AppConfig, id: &str| block(c, id).unwrap().prompt;
+        assert_eq!((of(&c, &a), of(&c, &b), of(&c, &other)), ("小步".into(), "小步".into(), "別的".into()));
+        // Changing the block's other settings leaves it.
+        update_block(&mut c, &a, "a2", &dir.path().to_string_lossy(), "claude", "").unwrap();
+        assert_eq!(of(&c, &a), "小步");
+        set_block_prompt(&mut c, &a, "").unwrap();
+        assert_eq!(of(&c, &a), "");
+        // Only a block that runs a program has one.
+        let files = create_block(&mut c, &p1, "f", "directory", &dir.path().to_string_lossy(), "", "").unwrap();
+        set_block_prompt(&mut c, &files, "小步").unwrap();
+        assert_eq!(of(&c, &files), "");
+        set_block_prompt_held(&mut c, &a, "cbf29ce484222325").unwrap();
+        assert_eq!(block(&c, &a).unwrap().prompt_held, "cbf29ce484222325");
+        assert_eq!(set_block_prompt_held(&mut c, &a, "not a mark").unwrap_err().kind, "invalid");
+        assert_eq!(set_block_prompt_held(&mut c, &files, "").unwrap_err().kind, "invalid");
+        // Settings from before there were prompts still load.
+        let old: crate::models::Block = serde_json::from_str(r#"{"id":"x","kind":"cli"}"#).unwrap();
+        assert_eq!((old.prompt, old.prompt_held), (String::new(), String::new()));
     }
 
     #[test]

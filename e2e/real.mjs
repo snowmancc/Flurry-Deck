@@ -1579,6 +1579,133 @@ try {
     check("deleting the block deletes what was kept for it", await until(() => !existsSync(seenFile), 4000) && (await blockId("changes")) === undefined);
   }
 
+  // === System prompts =======================================================
+  {
+    const promptsDir = join(configDir, "prompts");
+    const promptFile = (name) => join(promptsDir, `${name}.md`);
+    const nameBox = () => modal().locator(".prompt-editor input");
+    const textBox = () => modal().locator(".prompt-editor textarea");
+    const savePrompt = async () => {
+      await modal().locator(".prompt-editor button[type='submit']").click();
+      return appears(modal().locator(".prompt-actions :text-is('已儲存')"));
+    };
+    const item = (name) => modal().locator(`.prompt-item:has(.prompt-name:text-is("${name}"))`);
+    const closePrompts = () => modal().locator(".prompts-close").click();
+    const news = (text) => page.locator(`.block-header ~ .banner:has-text("${text}")`);
+
+    // From setting up a block: there is none yet, so one is made first.
+    await page.locator(`.project-head:has-text("遊戲開發")`).hover();
+    await page.locator(`button[aria-label="在「遊戲開發」新增工作區塊"]`).click();
+    await fillBlock({ cwd: projA, name: "prompted", command: "codex" });
+    check("only Claude Code is offered a system prompt", (await modal().locator("text=系統提示詞").count()) === 0);
+    await fillBlock({ command: "claude --append-system-prompt mine" });
+    check("a command that brings its own counts", await appears(modal().locator("text=啟動指令裡已經自己帶了系統提示詞")));
+    await fillBlock({ command: "claude" });
+    check("with none made yet it says so", await appears(modal().locator("text=清單是空的")));
+    await modal().locator(".prompt-none button").click();
+    await modal().locator(".prompt-new").click();
+    await nameBox().fill("小步 A&B 100%");
+    check("a prompt without text cannot be saved", await modal().locator(".prompt-editor button[type='submit']").isDisabled());
+    await textBox().fill("一次只改一件事\n改完先測試");
+    check("a prompt is saved", await savePrompt(), await modal().innerText());
+    check("as a Markdown file of its own beside the settings", readFileSync(promptFile("小步 A&B 100%"), "utf8") === "一次只改一件事\n改完先測試");
+    await shot("24-prompts");
+    await closePrompts();
+    check("back at the block, what was typed is still there and the new prompt is chosen", (await modal().locator("label.field:has-text('名稱') input").inputValue()) === "prompted" && (await modal().locator("#block-prompt").inputValue()) === "小步 A&B 100%");
+    check("the whole of it can be read", (await modal().locator(".prompt-preview").innerText()).includes("改完先測試"));
+    await shot("24b-prompt-field");
+    await modal().locator('button[type="submit"]').click();
+    await noModal();
+    const prompted = await blockId("prompted");
+    const tell = async (line) => invoke("session_write", { id: (await invoke("session_list")).find((s) => s.blockId === prompted && s.running).id, data: `${line}\r` });
+    const restartIt = async (button) => {
+      const was = (await invoke("session_list")).find((s) => s.blockId === prompted)?.id;
+      await button.click();
+      const ok = modal().locator("button.danger");
+      if (await appears(ok, 1500)) await ok.click();
+      await noModal();
+      return until(async () => {
+        const now = (await invoke("session_list")).find((s) => s.blockId === prompted);
+        return now && now.running && now.id !== was && (await termText(prompted)).includes("FAKE-AGENT ready");
+      }, 15000);
+    };
+    check("the agent is started with the prompt", await shows(prompted, "prompt:一次只改一件事/改完先測試"), await termText(prompted));
+    check("and with Flurry's hooks", (await termText(prompted)).includes("hooks=yes"));
+    check("the command is shown as written", (await invoke("session_list")).find((s) => s.blockId === prompted).command === "claude" && (await page.locator(".meta-command").innerText()) === "claude");
+    check("the heading names the prompt", (await page.locator(".prompt-chip").innerText()) === "小步 A&B 100%");
+    check("a conversation that goes by it has no notice", (await page.locator(".block-view > .banner").count()) === 0, await page.locator(".block-view").innerText());
+    check("nothing is left in the project", !readdirSync(projA).some((f) => f.endsWith(".md")), readdirSync(projA).join());
+    await tell("hook SessionStart");
+    await until(async () => Boolean((await blockOf(prompted)).resume), 6000);
+
+    // Changed and renamed from the list's own door.
+    await page.locator(".prompts-button").click();
+    check("the list says how many blocks use it", (await item("小步 A&B 100%").innerText()).includes("1 個區塊"));
+    await item("小步 A&B 100%").click();
+    await nameBox().fill("小步");
+    await textBox().fill("一次只改一件事\n等我同意才提交");
+    await page.keyboard.press("Escape");
+    check("leaving with changes not saved asks first", await appears(modal().locator(".prompt-question:has-text('還沒儲存')")));
+    await shot("24c-prompt-unsaved");
+    await modal().locator(".prompt-question button:has-text('取消')").click();
+    check("and keeps them when told not to", (await nameBox().inputValue()) === "小步");
+    check("it is saved under its new name", (await savePrompt()) && existsSync(promptFile("小步")) && !existsSync(promptFile("小步 A&B 100%")));
+    check("the block follows", (await blockOf(prompted)).prompt === "小步");
+    // Another program changes it while it is open here.
+    writeFileSync(promptFile("小步"), "外面改的");
+    await textBox().fill("這裡改的");
+    await modal().locator(".prompt-editor button[type='submit']").click();
+    check("one changed elsewhere is not written over unasked", (await appears(modal().locator(".form-error:has-text('在別的地方被改過')"))) && readFileSync(promptFile("小步"), "utf8") === "外面改的");
+    check("saving again is the answer", (await savePrompt()) && readFileSync(promptFile("小步"), "utf8") === "這裡改的");
+    await closePrompts();
+    await noModal();
+    check("the running block says the prompt has changed", await appears(news("系統提示詞已更新，開新對話後生效")));
+    await shot("24d-prompt-changed");
+
+    // Gone on with, the conversation still goes by what it began with.
+    await tell("quit");
+    const goOnIt = page.locator(".banner button:has-text('接續上次對話')");
+    await appears(goOnIt);
+    check("going on starts it with the prompt too", (await restartIt(goOnIt)) && (await shows(prompted, "prompt:這裡改的")) && (await termText(prompted)).includes("--resume"), await termText(prompted));
+    check("and says the conversation goes by the old one", await appears(news("還照著它開始時的系統提示詞")));
+    await tell('hook SessionStart {"source":"compact"}');
+    check("until it is compacted", await until(async () => (await news("還照著它開始時的系統提示詞").count()) === 0, 6000));
+    writeFileSync(promptFile("小步"), "第三版");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    check("a change made with another program is noticed on coming back", await appears(news("系統提示詞已更新")));
+    check("a new conversation goes by the new text", (await restartIt(page.locator(".banner button:has-text('開新對話')"))) && (await shows(prompted, "prompt:第三版")) && (await until(async () => (await page.locator(".block-view > .banner").count()) === 0, 4000)));
+
+    // Deleted: never left out in silence.
+    await page.locator(".prompts-button").click();
+    await item("小步").click();
+    await modal().locator(".prompt-delete").click();
+    check("deleting names the blocks that use it", await appears(modal().locator(".prompt-question li:has-text('Second Space › prompted')")), await modal().innerText());
+    await shot("24e-prompt-delete");
+    await modal().locator(".prompt-question button.danger").click();
+    check("it is gone", await until(() => !existsSync(promptFile("小步")), 5000));
+    await closePrompts();
+    await noModal();
+    await tell("quit");
+    await appears(page.locator(".banner:has-text('程式已結束')"));
+    await page.locator(".banner button:has-text('重新啟動')").click();
+    check("a block whose prompt is gone does not start, and says why", await appears(page.locator(".placeholder:has-text('找不到系統提示詞「小步」')")));
+    await shot("24f-prompt-gone");
+    check("it can be started without, this once", (await restartIt(page.locator("button:has-text('這次不帶提示詞')"))) && !(await termText(prompted)).includes("prompt:") && (await blockOf(prompted)).prompt === "小步", await termText(prompted));
+    await page.locator(".block-header button:has-text('設定')").click();
+    check("its settings ask for another", await appears(modal().locator(".notice:has-text('找不到這份系統提示詞')")));
+    await modal().locator("#block-prompt").selectOption("");
+    await modal().locator('button[type="submit"]').click();
+    await noModal();
+    check("none is none", (await blockOf(prompted)).prompt === "" && (await page.locator(".prompt-chip").count()) === 0);
+    check("a name cannot reach outside the folder", (await fails("prompt_delete", { name: "../flurry" })) === "invalid" && (await fails("prompt_save", { original: null, name: "..\\x", text: "x", expected: null })) === "invalid");
+
+    await row(prompted).click({ button: "right" });
+    await menuItem("刪除").click();
+    await modal().locator("button.danger").click();
+    await noModal();
+    check("deleting the block deletes the copy it was started with", await until(() => !existsSync(join(configDir, "prompts-in-use", `${prompted}.md`)), 4000));
+  }
+
   // === Deleting ============================================================
   await row(shell).click({ button: "right" });
   await page.locator(".menu button:has-text('刪除')").click();

@@ -105,6 +105,14 @@ export const IconSplit = () => (
   </Svg>
 );
 
+/** Something said, with lines in it: the system prompts. */
+export const IconPrompt = () => (
+  <Svg width="15" height="15">
+    <path d="M3.25 2.25h9.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7.5l-3.25 2.75v-2.75h-1a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5Z" />
+    <path d="M4.75 5.5h6.5M4.75 8h4" />
+  </Svg>
+);
+
 /** A keyboard: the shortcuts. */
 export const IconKeyboard = () => (
   <Svg width="15" height="15">

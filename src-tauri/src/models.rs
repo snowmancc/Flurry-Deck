@@ -44,6 +44,12 @@ pub struct Block {
     /// CLI: the command its program gave, when it last ended, for going on
     /// with the same conversation. Empty when it gave none.
     pub resume: String,
+    /// CLI: the system prompt its agent is started with, by name; empty for none.
+    pub prompt: String,
+    /// CLI: which text (its mark) the block's conversation goes by. An agent
+    /// holds on to the one a conversation began with, whatever it is started
+    /// with later, until the conversation is compacted. Empty for none.
+    pub prompt_held: String,
     /// Windows: its windows, the one in front last. Empty for the other kinds.
     pub panes: Vec<Pane>,
     /// Windows: how far the surface has been moved.
@@ -96,6 +102,8 @@ pub struct SessionInfo {
     pub running: bool,
     /// Set once the program has ended, when the system reported a code.
     pub exit_code: Option<u32>,
+    /// The mark of the system prompt it was started with; empty for none.
+    pub prompt_mark: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]

@@ -25,6 +25,10 @@ export interface Block {
   file: string;
   /** CLI: the command its program gave, when it last ended, for going on with the same conversation. */
   resume: string;
+  /** CLI: the system prompt its agent is started with, by name; empty for none. */
+  prompt: string;
+  /** CLI: the mark of the system prompt the block's conversation goes by; empty for none. */
+  promptHeld: string;
   /** Windows: its windows, the one in front last. Empty for other kinds. */
   panes: Pane[];
   /** Windows: how far the surface has been moved. */
@@ -74,6 +78,18 @@ export interface SessionInfo {
   command: string;
   running: boolean;
   exitCode: number | null;
+  /** The mark of the system prompt it was started with; empty for none. */
+  promptMark: string;
+}
+
+/** A system prompt: what an agent is told at every start, kept as a file of its own. */
+export interface Prompt {
+  name: string;
+  text: string;
+  /** Tells one text from another. */
+  mark: string;
+  /** Why it cannot be used as it is. */
+  problem: string | null;
 }
 
 /** One thing in a folder of a directory block. */
@@ -162,6 +178,8 @@ export interface AgentEvent {
   message: string;
   /** The command that goes on with this conversation, when the agent gave its id. */
   resume: string | null;
+  /** The agent took up the system prompt it was started with (compacted, or a new conversation). */
+  renewed: boolean;
 }
 
 /** How much of an allowance is used, 0 to 100, and when it starts afresh (seconds since 1970). */
@@ -190,7 +208,7 @@ export interface BoardFile {
   mtime: number;
 }
 
-export type ErrorKind = "not_found" | "invalid" | "forbidden" | "conflict" | "io";
+export type ErrorKind = "not_found" | "invalid" | "forbidden" | "conflict" | "io" | "prompt_gone";
 
 export interface AppError {
   kind: ErrorKind;
@@ -227,11 +245,11 @@ export const api = {
   moveProject: (id: string, before: string | null) => invoke<AppConfig>("move_project", { id, before }),
 
   /** The new block becomes the one its workspace shows. */
-  createBlock: (projectId: string, name: string, kind: BlockKind, cwd: string, command: string, file: string) =>
-    invoke<AppConfig>("create_block", { projectId, name, kind, cwd, command, file }),
+  createBlock: (projectId: string, name: string, kind: BlockKind, cwd: string, command: string, file: string, prompt: string) =>
+    invoke<AppConfig>("create_block", { projectId, name, kind, cwd, command, file, prompt }),
   /** Pointing a whiteboard at a file that is not there makes an empty one; an existing file is left as it is. */
-  updateBlock: (id: string, name: string, cwd: string, command: string, file: string) =>
-    invoke<AppConfig>("update_block", { id, name, cwd, command, file }),
+  updateBlock: (id: string, name: string, cwd: string, command: string, file: string, prompt: string) =>
+    invoke<AppConfig>("update_block", { id, name, cwd, command, file, prompt }),
   /** Ends the block's program. */
   deleteBlock: (id: string) => invoke<AppConfig>("delete_block", { id }),
   /** Puts the block into the project just before `before`, or last when null. */
@@ -251,22 +269,34 @@ export const api = {
    * running (its earlier output is then replayed to `onOutput`).
    */
   blockSetResume: (id: string, resume: string) => invoke<AppConfig>("block_set_resume", { id, resume }),
+  blockSetPromptHeld: (id: string, mark: string) => invoke<AppConfig>("block_set_prompt_held", { id, mark }),
+  /** `withoutPrompt` leaves the block's system prompt out, this once. */
   sessionStart: (
     blockId: string,
     cols: number,
     rows: number,
     resume: boolean,
+    withoutPrompt: boolean,
     onOutput: (data: Uint8Array) => void,
   ) => {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onOutput(new Uint8Array(data));
-    return invoke<SessionInfo>("session_start", { blockId, cols, rows, resume, onOutput: channel });
+    return invoke<SessionInfo>("session_start", { blockId, cols, rows, resume, withoutPrompt, onOutput: channel });
   },
   sessionWrite: (id: string, data: string) => invoke<void>("session_write", { id, data }),
   sessionResize: (id: string, cols: number, rows: number) =>
     invoke<void>("session_resize", { id, cols, rows }),
   sessionKill: (id: string) => invoke<void>("session_kill", { id }),
   sessionList: () => invoke<SessionInfo[]>("session_list"),
+
+  // System prompts.
+  promptsList: () => invoke<Prompt[]>("prompts_list"),
+  /** A new one (`original` null) or one changed; refused as a "conflict" when its text is no longer `expected` (null: whatever it is). */
+  promptSave: (original: string | null, name: string, text: string, expected: string | null) =>
+    invoke<AppConfig>("prompt_save", { original, name, text, expected }),
+  /** To the system's recycle bin. */
+  promptDelete: (name: string) => invoke<void>("prompt_delete", { name }),
+  promptsReveal: () => invoke<void>("prompts_reveal"),
 
   // Directory blocks: every path must lie inside the block's folder.
   dirList: (blockId: string, path: string) => invoke<Entry[]>("dir_list", { blockId, path }),

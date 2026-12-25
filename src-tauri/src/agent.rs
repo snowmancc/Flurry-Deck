@@ -59,6 +59,9 @@ pub struct AgentEvent {
     pub message: String,
     /// The command that goes on with this conversation, when the agent gave its id.
     pub resume: Option<String>,
+    /// The agent took up the system prompt it was started with: the
+    /// conversation was just compacted, or a new one begun in its place.
+    pub renewed: bool,
 }
 
 /// How much an agent has used, as it tells the program that writes its status line.
@@ -208,16 +211,44 @@ fn short_path(_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Whether the words of a command start Claude Code.
+fn is_claude(words: &[String]) -> bool {
+    words
+        .first()
+        .and_then(|first| Path::new(first).file_stem())
+        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("claude"))
+}
+
+/// Whether one of these options is among the words of a command, as `--x y` or `--x=y`.
+fn brings(words: &[String], options: &[&str]) -> bool {
+    words.iter().any(|w| options.contains(&w.split('=').next().unwrap_or_default()))
+}
+
+/// The options by which a command says itself what the system prompt is.
+const PROMPT_OPTIONS: &[&str] =
+    &["--system-prompt", "--system-prompt-file", "--append-system-prompt", "--append-system-prompt-file"];
+
+/// Whether a system prompt can be added to the command: it starts Claude
+/// Code and does not bring one of its own, which is then the one that counts.
+pub fn takes_prompt(command: &str) -> bool {
+    let words = crate::launch::split_command(command);
+    is_claude(&words) && !brings(&words, PROMPT_OPTIONS)
+}
+
+/// The command with a system prompt, kept in `file`, added after the agent's
+/// own: it takes nothing of that away.
+pub fn with_prompt(command: &str, file: &Path) -> String {
+    if !takes_prompt(command) {
+        return command.to_string();
+    }
+    format!("{} --append-system-prompt-file \"{}\"", command.trim(), file.to_string_lossy())
+}
+
 /// The command with Flurry's hooks added, when it starts Claude Code and
 /// does not bring settings of its own; any other command as it is.
 pub fn with_hooks(command: &str, settings: &Path) -> String {
     let words = crate::launch::split_command(command);
-    let Some(first) = words.first() else { return command.to_string() };
-    let name = Path::new(first)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if name != "claude" || words.iter().any(|w| w == "--settings" || w.starts_with("--settings=")) {
+    if !is_claude(&words) || brings(&words, &["--settings"]) {
         return command.to_string();
     }
     format!("{} --settings \"{}\"", command.trim(), settings.to_string_lossy())
@@ -297,7 +328,52 @@ fn event(report: Report) -> Option<AgentEvent> {
         state,
         message,
         resume: is_id(&id).then(|| format!("claude --resume {id}")),
+        renewed: report.event == "SessionStart" && matches!(payload["source"].as_str(), Some("compact" | "clear")),
     })
+}
+
+/// The record of which reports arrived, kept beside the folder they arrive in.
+fn record_file(dir: &Path) -> PathBuf {
+    dir.with_file_name("agent-reports.log")
+}
+
+/// The record is begun again once it has grown past this.
+const RECORD_MOST: u64 = 1024 * 1024;
+
+/// One line for the record: when, from where, which report and of what kind,
+/// and what it was taken to mean. Nothing of what was said or done is in it,
+/// so that a state that was told wrongly can be traced without keeping the conversation.
+fn noted(report: &Report, seconds: u64) -> Option<String> {
+    if report.event == STATUS {
+        return None;
+    }
+    let payload = report.payload.as_ref().unwrap_or(&Value::Null);
+    let word = |key: &str| {
+        let value: String = text(payload, key).chars().filter(|c| c.is_ascii_alphanumeric() || "_-.:".contains(*c)).take(60).collect();
+        if value.is_empty() { "-".to_string() } else { value }
+    };
+    let state = meaning(&report.event, payload).map_or("-", |(state, _)| state);
+    Some(format!(
+        "{seconds} {} {} {} tool={} type={} mode={} source={} agent={} -> {state}",
+        report.block,
+        report.session,
+        if report.event.is_empty() { "-" } else { &report.event },
+        word("tool_name"),
+        word("notification_type"),
+        word("permission_mode"),
+        word("source"),
+        word("agent_type"),
+    ))
+}
+
+fn record(dir: &Path, lines: &[String]) {
+    use std::io::Write;
+    if lines.is_empty() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(record_file(dir)) {
+        let _ = file.write_all((lines.join("\n") + "\n").as_bytes());
+    }
 }
 
 /// The reports waiting in the folder, oldest first; each is taken away as it is read.
@@ -309,12 +385,15 @@ pub fn collect(dir: &Path) -> Vec<Word> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     files.sort();
-    let mut events = Vec::new();
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (mut events, mut lines) = (Vec::new(), Vec::new());
     for file in files {
         let report = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice::<Report>(&bytes).ok());
         let _ = std::fs::remove_file(&file);
+        lines.extend(report.as_ref().and_then(|r| noted(r, seconds)));
         events.extend(report.and_then(interpret));
     }
+    record(dir, &lines);
     events
 }
 
@@ -323,6 +402,9 @@ pub fn collect(dir: &Path) -> Vec<Word> {
 pub fn listen(dir: PathBuf, tell: impl Fn(Word) + Send + 'static) {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
+    if std::fs::metadata(record_file(&dir)).is_ok_and(|m| m.len() > RECORD_MOST) {
+        let _ = std::fs::remove_file(record_file(&dir));
+    }
     std::thread::spawn(move || loop {
         for event in collect(&dir) {
             tell(event);
@@ -398,6 +480,62 @@ mod tests {
         // What is added is one word again when the command is taken apart.
         let words = crate::launch::split_command(&with_hooks("claude", s));
         assert_eq!(words, vec!["claude", "--settings", &s.to_string_lossy()]);
+    }
+
+    #[test]
+    fn a_system_prompt_is_added_to_claude_code_unless_it_brings_one() {
+        let (file, s) = (Path::new(r"C:\my files\in use\b1.md"), Path::new(r"C:\my files\hooks.json"));
+        let added = r#" --append-system-prompt-file "C:\my files\in use\b1.md""#;
+        assert_eq!(with_prompt(" claude ", file), format!("claude{added}"));
+        assert_eq!(with_prompt("claude --resume 1f2e3d4c", file), format!("claude --resume 1f2e3d4c{added}"));
+        for own in [
+            "claude --system-prompt x",
+            "claude --append-system-prompt=x",
+            "claude --append-system-prompt-file a.md",
+            "claude --system-prompt-file=a.md",
+            "codex",
+            "",
+        ] {
+            assert!(!takes_prompt(own));
+            assert_eq!(with_prompt(own, file), own);
+        }
+        // Not to be taken for one: another option that begins alike.
+        assert!(takes_prompt("claude --system-prompt-snapshot off"));
+        // Together with the hooks both reach the program whole.
+        assert_eq!(
+            crate::launch::split_command(&with_hooks(&with_prompt("claude -c", file), s)),
+            vec!["claude", "-c", "--append-system-prompt-file", &file.to_string_lossy(), "--settings", &s.to_string_lossy()]
+        );
+    }
+
+    #[test]
+    fn the_record_tells_which_report_came_and_nothing_of_what_was_said() {
+        let asked = report(
+            "PermissionRequest",
+            json!({"tool_name": "Bash", "permission_mode": "auto", "agent_type": "general purpose", "tool_input": {"command": "secret"}, "message": "secret"}),
+        );
+        assert_eq!(
+            noted(&asked, 7).unwrap(),
+            "7 b s PermissionRequest tool=Bash type=- mode=auto source=- agent=generalpurpose -> permission"
+        );
+        let told = noted(&report("Notification", json!({"notification_type": "idle_prompt", "message": "secret"})), 8).unwrap();
+        assert_eq!(told, "8 b s Notification tool=- type=idle_prompt mode=- source=- agent=- -> -");
+        assert_eq!(noted(&report(STATUS, json!({})), 9), None);
+        // Kept beside the folder, which is emptied at every start.
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        leave(&hooks, &asked).unwrap();
+        collect(&hooks);
+        let kept = std::fs::read_to_string(dir.path().join("agent-reports.log")).unwrap();
+        assert!(kept.ends_with("-> permission\n") && !kept.contains("secret"));
+    }
+
+    #[test]
+    fn it_is_known_when_the_prompt_is_taken_up_again() {
+        let renewed = |event: &str, source: &str| super::event(report(event, json!({"source": source}))).unwrap().renewed;
+        assert!(renewed("SessionStart", "compact") && renewed("SessionStart", "clear"));
+        assert!(!renewed("SessionStart", "startup") && !renewed("SessionStart", "resume") && !renewed("Stop", "compact"));
     }
 
     #[test]

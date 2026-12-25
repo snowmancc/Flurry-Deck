@@ -7,6 +7,7 @@ use crate::git::{self, Diff};
 use crate::models::{AppConfig, AppError, AppResult, Pane, SessionInfo, KIND_CHANGES, KIND_CLI, KIND_DIRECTORY, KIND_WHITEBOARD};
 use crate::pty::{Sessions, Spawn};
 use crate::watch::WatchState;
+use crate::prompts::{self, Prompt};
 use crate::{config, launch};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -20,6 +21,10 @@ pub struct AppState {
     pub config_path: PathBuf,
     /// Where settings that could not be read at startup were copied to.
     pub unreadable_copy: Option<String>,
+    /// Where the system prompts are, each in a file of its own.
+    pub prompts_dir: PathBuf,
+    /// Where each block's copy of the one it was last started with is.
+    pub prompts_in_use: PathBuf,
     /// Where agents started here leave word of themselves.
     pub hook_dir: PathBuf,
     /// The settings that make Claude Code do so; None when they could not be written.
@@ -53,6 +58,7 @@ impl AppState {
         for id in block_ids {
             if safe_id(id) {
                 let _ = std::fs::remove_file(self.seen_file(id));
+                let _ = std::fs::remove_file(prompts::in_use(&self.prompts_in_use, id));
             }
         }
     }
@@ -161,9 +167,11 @@ pub fn create_block(
     cwd: String,
     command: String,
     file: Option<String>,
+    prompt: Option<String>,
 ) -> AppResult<AppConfig> {
     state.change(|c| {
         let id = config::create_block(c, &project_id, &name, &kind, &cwd, &command, file.as_deref().unwrap_or(""))?;
+        config::set_block_prompt(c, &id, prompt.as_deref().unwrap_or(""))?;
         ensure_board(c, &id)
     })
 }
@@ -185,9 +193,13 @@ pub fn update_block(
     cwd: String,
     command: String,
     file: Option<String>,
+    prompt: Option<String>,
 ) -> AppResult<AppConfig> {
     state.change(|c| {
         config::update_block(c, &id, &name, &cwd, &command, file.as_deref().unwrap_or(""))?;
+        if let Some(prompt) = &prompt {
+            config::set_block_prompt(c, &id, prompt)?;
+        }
         ensure_board(c, &id)
     })
 }
@@ -267,6 +279,53 @@ pub fn block_set_resume(state: State<AppState>, id: String, resume: String) -> A
     state.change(|c| config::set_block_resume(c, &id, &resume))
 }
 
+/// Keep which system prompt the block's conversation goes by, by its mark.
+#[tauri::command]
+pub fn block_set_prompt_held(state: State<AppState>, id: String, mark: String) -> AppResult<AppConfig> {
+    state.change(|c| config::set_block_prompt_held(c, &id, &mark))
+}
+
+// ---- System prompts ----
+
+#[tauri::command(async)]
+pub fn prompts_list(state: State<AppState>) -> Vec<Prompt> {
+    prompts::list(&state.prompts_dir)
+}
+
+/// Keep a prompt, new or changed; blocks that use one that is renamed follow
+/// it. Refused as a "conflict" when it was changed elsewhere meanwhile.
+#[tauri::command(async)]
+pub fn prompt_save(
+    state: State<AppState>,
+    original: Option<String>,
+    name: String,
+    text: String,
+    expected: Option<String>,
+) -> AppResult<AppConfig> {
+    let kept = prompts::save(&state.prompts_dir, original.as_deref(), &name, &text, expected.as_deref())?;
+    match original {
+        Some(from) if from != kept => state.change(|c| {
+            config::rename_prompt(c, &from, &kept);
+            Ok(())
+        }),
+        _ => Ok(state.config.lock().unwrap().clone()),
+    }
+}
+
+/// To the recycle bin. Blocks that use it keep its name: their next start
+/// asks for another, rather than going without in silence.
+#[tauri::command(async)]
+pub fn prompt_delete(state: State<AppState>, name: String) -> AppResult<()> {
+    prompts::delete(&state.prompts_dir, &name)
+}
+
+/// Open the folder the prompts are in with the system's file manager.
+#[tauri::command(async)]
+pub fn prompts_reveal(app: AppHandle, state: State<AppState>) -> AppResult<()> {
+    std::fs::create_dir_all(&state.prompts_dir).map_err(AppError::io)?;
+    app.opener().open_path(state.prompts_dir.to_string_lossy(), None::<&str>).map_err(AppError::io)
+}
+
 /// Start the block's program, or show again the one it is already running
 /// (what that one has printed so far is replayed to `on_output`).
 #[tauri::command(async)]
@@ -278,6 +337,7 @@ pub fn session_start(
     cols: u16,
     rows: u16,
     resume: Option<bool>,
+    without_prompt: Option<bool>,
     on_output: Channel<InvokeResponseBody>,
 ) -> AppResult<SessionInfo> {
     let block = config::block(&state.config.lock().unwrap(), &block_id)
@@ -301,10 +361,24 @@ pub fn session_start(
     // for that, in place of the block's own.
     let resumed = resume.unwrap_or(false) && launch::is_resume(&block.resume);
     let wanted = if resumed { &block.resume } else { &block.command };
+    // The block's system prompt goes along at every start, and also when a
+    // conversation is gone on with: without it, it would be lost as soon as
+    // the conversation is compacted. One that cannot be had stops the start.
+    let carries = !block.prompt.is_empty()
+        && !without_prompt.unwrap_or(false)
+        && crate::agent::takes_prompt(&block.command)
+        && crate::agent::takes_prompt(wanted);
+    let (wanted, prompt_mark) = if carries && safe_id(&block_id) {
+        let text = prompts::text(&state.prompts_dir, &block.prompt)?;
+        let copy = prompts::hand_over(&state.prompts_in_use, &block_id, &text)?;
+        (crate::agent::with_prompt(wanted, &copy), prompts::mark(&text))
+    } else {
+        (wanted.clone(), String::new())
+    };
     // Claude Code is asked to say how it is doing; what the block shows as its command stays as written.
     let run = match &state.hook_settings {
-        Some(settings) => crate::agent::with_hooks(wanted, settings),
-        None => wanted.clone(),
+        Some(settings) => crate::agent::with_hooks(&wanted, settings),
+        None => wanted,
     };
     let (program, args) = launch::resolve(&run);
     let env = vec![
@@ -315,6 +389,7 @@ pub fn session_start(
         Spawn {
             block_id,
             command: block.command,
+            prompt_mark,
             program,
             args,
             env,

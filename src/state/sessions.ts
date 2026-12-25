@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { ActivityTracker, IDLE, type Activity } from "../lib/activity";
-import { api, errorMessage, type AgentEvent, type AgentUsage, type SessionInfo } from "../lib/api";
+import { api, errorMessage, isAppError, type AgentEvent, type AgentUsage, type SessionInfo } from "../lib/api";
 import { AGENT_LABEL, isWaiting, oneLine, type AgentInfo } from "../lib/attention";
 import { notifyUser } from "../lib/notify";
 import { heard, NO_LIMITS, type Limits } from "../lib/usage";
@@ -13,6 +13,8 @@ interface SessionsState {
   sessions: Record<string, SessionInfo>;
   /** Why a block's program could not be started. */
   errors: Record<string, string>;
+  /** Blocks not started because their system prompt could not be had, and whether their last conversation was to be gone on with. */
+  promptGone: Record<string, { resume: boolean }>;
   /** Blocks with a start or stop in progress. */
   busy: Record<string, boolean>;
   activity: Record<string, Activity>;
@@ -33,7 +35,7 @@ interface SessionsState {
   /** Pick up sessions that are already running (after the view reloads). */
   restore(): Promise<void>;
   /** Start the block's program; one that is running is ended first. Nothing starts without this. */
-  restart(blockId: string, resume?: boolean): Promise<void>;
+  restart(blockId: string, resume?: boolean, withoutPrompt?: boolean): Promise<void>;
   stop(blockId: string): Promise<void>;
   sessionExited(id: string, code: number | null): void;
   /** The block came on screen. */
@@ -101,9 +103,23 @@ export const useSessions = create<SessionsState>((set, get) => {
     if (config) useStore.setState({ config });
   };
 
-  const start = async (blockId: string, resume = false) => {
+  /** The program was started just now, not only shown again after the view was reloaded. */
+  const fresh = (blockId: string) => Boolean(get().busy[blockId]);
+
+  /** The block's conversation goes by the system prompt with this mark. */
+  const holdPrompt = async (blockId: string, mark: string) => {
+    const block = allBlocks(useStore.getState().config).find((b) => b.id === blockId);
+    if (!block || block.promptHeld === mark) return;
+    const config = await api.blockSetPromptHeld(blockId, mark).catch(() => null);
+    if (config) useStore.setState({ config });
+  };
+
+  const start = async (blockId: string, resume = false, withoutPrompt = false) => {
+    set({ promptGone: without(get().promptGone, blockId) });
     try {
-      const info = await connectTerminal(blockId, resume);
+      const info = await connectTerminal(blockId, resume, withoutPrompt);
+      // A new conversation goes by what it was started with; one gone on with keeps its own.
+      if (fresh(blockId) && !resume) await holdPrompt(blockId, info.promptMark);
       set({
         agents: get().sessions[blockId]?.id === info.id ? get().agents : without(get().agents, blockId),
         sessions: { ...get().sessions, [blockId]: info },
@@ -111,12 +127,14 @@ export const useSessions = create<SessionsState>((set, get) => {
       });
     } catch (e) {
       set({ errors: { ...get().errors, [blockId]: errorMessage(e) } });
+      if (isAppError(e) && e.kind === "prompt_gone") set({ promptGone: { ...get().promptGone, [blockId]: { resume } } });
     }
   };
 
   return {
     sessions: {},
     errors: {},
+    promptGone: {},
     busy: {},
     activity: {},
     agents: {},
@@ -141,6 +159,7 @@ export const useSessions = create<SessionsState>((set, get) => {
           .then((config) => useStore.setState({ config }))
           .catch(() => {});
       }
+      if (event.renewed) void holdPrompt(blockId, get().sessions[blockId].promptMark);
       const before = get().agents[blockId];
       if (event.state === "idle") {
         set({ agents: without(get().agents, blockId) });
@@ -170,12 +189,12 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
-    async restart(blockId, resume = false) {
+    async restart(blockId, resume = false, withoutPrompt = false) {
       if (get().busy[blockId]) return;
       setBusy(blockId, true);
       try {
         await endRunning(blockId);
-        await start(blockId, resume);
+        await start(blockId, resume, withoutPrompt);
       } finally {
         setBusy(blockId, false);
       }
@@ -214,6 +233,7 @@ export const useSessions = create<SessionsState>((set, get) => {
       set({
         sessions: without(get().sessions, blockId),
         errors: without(get().errors, blockId),
+        promptGone: without(get().promptGone, blockId),
         busy: without(get().busy, blockId),
         activity: without(get().activity, blockId),
         agents: without(get().agents, blockId),

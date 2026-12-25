@@ -7,6 +7,7 @@ mod files;
 mod git;
 mod launch;
 mod models;
+mod prompts;
 mod pty;
 mod watch;
 
@@ -84,6 +85,8 @@ pub fn run() {
                 config: Mutex::new(loaded),
                 config_path,
                 unreadable_copy: unreadable.map(|p| p.to_string_lossy().to_string()),
+                prompts_dir: config_dir.join("prompts"),
+                prompts_in_use: config_dir.join("prompts-in-use"),
                 hook_dir,
                 hook_settings: hooks_ready.then_some(hook_settings),
             });
@@ -112,6 +115,11 @@ pub fn run() {
             commands::set_panes,
             commands::set_split,
             commands::block_set_resume,
+            commands::block_set_prompt_held,
+            commands::prompts_list,
+            commands::prompt_save,
+            commands::prompt_delete,
+            commands::prompts_reveal,
             commands::session_start,
             commands::session_write,
             commands::session_resize,

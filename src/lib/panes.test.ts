@@ -10,6 +10,8 @@ const block = (id: string, kind = "cli"): Block => ({
   ratios: [],
   kind,
   resume: "",
+  prompt: "",
+  promptHeld: "",
   cwd: "",
   command: "",
   file: "",

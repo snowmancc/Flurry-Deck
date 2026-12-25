@@ -3,10 +3,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type BlockKind } from "../lib/api";
 import { boardFileName } from "../lib/board";
 import { folderName, PRESETS } from "../lib/presets";
+import { promptFor } from "../lib/prompts";
 import { keysLabel, SHORTCUTS } from "../lib/shortcuts";
+import { usePrompts } from "../state/prompts";
 import { useSessions } from "../state/sessions";
 import { useStore, type BlockRequest, type ConfirmRequest, type NameRequest } from "../state/store";
 import { KindIcon } from "./icons";
+import { PromptsDialog } from "./PromptsDialog";
 
 export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -107,6 +110,49 @@ const KINDS: Array<{ kind: BlockKind; label: string; hint: string; available: bo
   { kind: "windows", label: "監控板", hint: "把工作區塊擺成視窗，只看不操作", available: true },
 ];
 
+/** Which system prompt the block's agent is started with, and the whole of what it says. */
+function PromptField({ value, onChange, onManage }: { value: string; onChange: (name: string) => void; onManage: () => void }) {
+  const known = usePrompts((s) => s.list);
+  const list = known ?? [];
+  const chosen = list.find((p) => p.name === value);
+  return (
+    <div className="field">
+      <label htmlFor="block-prompt">系統提示詞</label>
+      {list.length === 0 && !value ? (
+        <div className="input-row prompt-none">
+          <span className="muted">清單是空的。先建立一份，就能在這裡選。</span>
+          <button type="button" onClick={onManage}>
+            建立…
+          </button>
+        </div>
+      ) : (
+        <div className="input-row">
+          <select id="block-prompt" value={value} onChange={(e) => onChange(e.target.value)}>
+            <option value="">無</option>
+            {value && !chosen && <option value={value}>{value}（找不到）</option>}
+            {list.map((p) => (
+              <option key={p.name} value={p.name} disabled={p.problem !== null}>
+                {p.name}
+                {p.problem ? "（無法使用）" : ""}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={onManage}>
+            管理…
+          </button>
+        </div>
+      )}
+      {value && known && !chosen && <p className="notice">找不到這份系統提示詞，請重新選一份，或選「無」。</p>}
+      {chosen && !chosen.problem && <pre className="prompt-preview">{chosen.text}</pre>}
+      {value && (
+        <span className="muted">
+          每次啟動都附加在 Claude Code 原本的指示後面，整場對話都有效；只想交代一件事，直接打給它就好。它是要求，不是限制：真的不能做的事要靠權限設定。
+        </span>
+      )}
+    </div>
+  );
+}
+
 function BlockDialog({ request }: { request: BlockRequest }) {
   const close = useStore((s) => s.closeDialog);
   const editing = request.block;
@@ -129,6 +175,13 @@ function BlockDialog({ request }: { request: BlockRequest }) {
   const [nameTouched, setNameTouched] = useState(Boolean(editing));
   const [cwd, setCwd] = useState(editing?.cwd ?? "");
   const [command, setCommand] = useState(editing?.command ?? "");
+  const [prompt, setPrompt] = useState(editing?.prompt ?? "");
+  /** The list of system prompts is open over this dialog. */
+  const [managing, setManaging] = useState(false);
+  const takesPrompt = isCli ? promptFor(command) : "no";
+  useEffect(() => {
+    void usePrompts.getState().load();
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const running = useSessions((s) => (editing ? Boolean(s.sessions[editing.id]?.running) : false));
@@ -154,12 +207,13 @@ function BlockDialog({ request }: { request: BlockRequest }) {
     if (busy) return;
     setBusy(true);
     setError(null);
+    const withPrompt = takesPrompt === "yes" ? prompt : "";
     const known = new Set(
       (useStore.getState().config?.workspaces ?? []).flatMap((w) => w.projects).flatMap((p) => p.blocks).map((b) => b.id),
     );
     try {
       const config = editing
-        ? await api.updateBlock(editing.id, name, cwd, command, file)
+        ? await api.updateBlock(editing.id, name, cwd, command, file, withPrompt)
         : await api.createBlock(
             request.projectId as string,
             name,
@@ -167,6 +221,7 @@ function BlockDialog({ request }: { request: BlockRequest }) {
             cwd,
             isCli ? command : "",
             isBoard ? file : "",
+            withPrompt,
           );
       useStore.setState({ config, dialog: null, error: null });
       // A CLI block just made starts at once; every later start is asked for.
@@ -184,6 +239,19 @@ function BlockDialog({ request }: { request: BlockRequest }) {
   };
 
   const launchChanged = editing && isCli && (cwd.trim() !== editing.cwd || command.trim() !== editing.command);
+
+  if (managing) {
+    return (
+      <PromptsDialog
+        onClose={({ made, renamed }) => {
+          setManaging(false);
+          // The one chosen here may have another name by now; one just made is what a block without any was waiting for.
+          const now = renamed.reduce((name, [from, to]) => (name === from ? to : name), prompt);
+          setPrompt(now || (made ?? ""));
+        }}
+      />
+    );
+  }
 
   return (
     <Modal title={editing ? "工作區塊設定" : "新增工作區塊"} onClose={close}>
@@ -296,6 +364,13 @@ function BlockDialog({ request }: { request: BlockRequest }) {
             <span className="muted">程式在啟動目錄執行，結束時這個區塊的工作階段也結束。含空白的引數請用雙引號括起來。</span>
           </div>
         )}
+        {takesPrompt === "yes" && <PromptField value={prompt} onChange={setPrompt} onManage={() => setManaging(true)} />}
+        {takesPrompt === "own" && (
+          <div className="field">
+            <span>系統提示詞</span>
+            <span className="muted">啟動指令裡已經自己帶了系統提示詞，以它為準。</span>
+          </div>
+        )}
         {launchChanged && running && <p className="notice">目錄與指令的變更會在下次啟動時生效。</p>}
         {error && (
           <p className="form-error" role="alert">
@@ -357,5 +432,6 @@ export function Dialogs() {
   if (dialog.type === "confirm") return <ConfirmDialog request={dialog.request} resolve={dialog.resolve} />;
   if (dialog.type === "name") return <NameDialog request={dialog.request} resolve={dialog.resolve} />;
   if (dialog.type === "shortcuts") return <ShortcutsDialog />;
+  if (dialog.type === "prompts") return <PromptsDialog onClose={() => useStore.getState().closeDialog()} />;
   return <BlockDialog request={dialog.request} />;
 }

@@ -102,7 +102,9 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+.field select:focus-visible,
+.field textarea:focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 1px;
 }
@@ -139,7 +141,15 @@ button.ghost:hover:not(:disabled) {
   color: var(--text);
 }
 
-input {
+.field select,
+.field textarea {
+  font: inherit;
+  color: inherit;
+}
+
+input,
+.field select,
+.field textarea {
   background: var(--bg-main);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -569,6 +579,7 @@ input {
   font-size: 12px;
 }
 
+.sidebar-footer .prompts-button,
 .sidebar-footer .shortcuts-button {
   display: flex;
   align-items: center;
@@ -1022,6 +1033,170 @@ input {
   color: var(--danger);
   font-size: 13px;
   user-select: text;
+}
+
+/* ---- System prompts ---- */
+
+.prompt-none {
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.prompt-preview {
+  max-height: 160px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-main);
+  font: inherit;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.prompt-chip {
+  flex: 0 1 auto;
+  min-width: 40px;
+  max-width: 180px;
+  padding: 1px 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--accent);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-chip.is-gone {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.prompts {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 16px;
+  height: min(400px, calc(100vh - 330px));
+  min-height: 220px;
+  margin: 14px 0 10px;
+}
+
+.prompts[inert] {
+  opacity: 0.5;
+}
+
+.prompts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding-right: 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+
+.prompt-new {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.prompt-item {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.prompt-item.is-picked {
+  background: var(--bg-active);
+}
+
+.prompt-item .muted,
+.prompt-problem {
+  flex: none;
+  font-size: 11px;
+}
+
+.prompt-problem {
+  color: var(--warn);
+}
+
+.prompt-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.prompt-editor.is-empty {
+  align-items: center;
+  justify-content: center;
+}
+
+.prompt-text {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 8px;
+}
+
+.prompt-text textarea {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  line-height: 1.5;
+}
+
+.prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prompt-actions .primary {
+  margin-left: auto;
+}
+
+.prompt-question {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+}
+
+.prompt-question ul {
+  max-height: 90px;
+  margin: 6px 0 0;
+  padding-left: 20px;
+  overflow-y: auto;
+}
+
+.prompt-question > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.prompts-folder {
+  margin-right: auto;
 }
 
 /* ---- Directory blocks ---- */

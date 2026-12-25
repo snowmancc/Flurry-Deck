@@ -28,7 +28,8 @@ export type Dialog =
   | { type: "confirm"; request: ConfirmRequest; resolve: (ok: boolean) => void }
   | { type: "name"; request: NameRequest; resolve: (name: string | null) => void }
   | { type: "block"; request: BlockRequest }
-  | { type: "shortcuts" };
+  | { type: "shortcuts" }
+  | { type: "prompts" };
 
 interface AppStore {
   loaded: boolean;
@@ -47,6 +48,7 @@ interface AppStore {
   askName(request: NameRequest): Promise<string | null>;
   openBlockDialog(request: BlockRequest): void;
   showShortcuts(): void;
+  showPrompts(): void;
   closeDialog(): void;
 }
 
@@ -107,6 +109,11 @@ export const useStore = create<AppStore>((set, get) => ({
   showShortcuts() {
     get().closeDialog();
     set({ dialog: { type: "shortcuts" } });
+  },
+
+  showPrompts() {
+    get().closeDialog();
+    set({ dialog: { type: "prompts" } });
   },
 
   /** Closing a question without answering it is a "no". */

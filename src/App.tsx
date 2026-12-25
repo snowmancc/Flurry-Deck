@@ -14,6 +14,7 @@ import { terminalText } from "./lib/terminals";
 import { createProject, createWorkspace, goBack, goToNext } from "./state/actions";
 import { useChanges } from "./state/changes";
 import { useDirs } from "./state/dirs";
+import { usePrompts } from "./state/prompts";
 import { useSessions } from "./state/sessions";
 import { activeBlock, activeWorkspace, allBlocks, shownBlockIds, useStore } from "./state/store";
 
@@ -81,6 +82,7 @@ export default function App() {
   useEffect(() => {
     void useStore.getState().load();
     void useSessions.getState().restore();
+    void usePrompts.getState().load();
     const offExit = listen<{ id: string; code: number | null }>("session-exit", (e) =>
       useSessions.getState().sessionExited(e.payload.id, e.payload.code),
     );
@@ -119,6 +121,8 @@ export default function App() {
     const onFocus = () => {
       const shown = activeBlock(useStore.getState().config);
       if (shown) useSessions.getState().attend(shown.id);
+      // A system prompt may have been changed with another program.
+      void usePrompts.getState().load();
       // What a commit or another program did meanwhile, in case the watching missed it.
       useChanges.getState().look(shownBlockIds(useStore.getState().config));
     };

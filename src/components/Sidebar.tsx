@@ -22,7 +22,7 @@ import {
 import { activityOf, runningCount, useSessions } from "../state/sessions";
 import { useChanges } from "../state/changes";
 import { activeWorkspace, blocksOf, useStore } from "../state/store";
-import { IconChevron, IconKeyboard, IconMore, IconPlus, IconSwitch, KindIcon } from "./icons";
+import { IconChevron, IconKeyboard, IconMore, IconPlus, IconPrompt, IconSwitch, KindIcon } from "./icons";
 import { useAnnotate } from "../lib/annotate";
 import { UsageBox } from "./UsageBox";
 import { useFocus } from "../lib/focus";
@@ -412,13 +412,22 @@ export function Sidebar() {
       <UsageBox />
       <footer className="sidebar-footer">
         <span aria-hidden="true" title={`FlurryDeck ${__APP_VERSION__}「${CODENAME}」`}>
-          Flurry {__APP_VERSION__}
+          {__APP_VERSION__}
         </span>
         <button type="button" className="annotate-button" title="標註剪貼簿裡的截圖，送給 agent（Ctrl+Shift+S）" onClick={() => useAnnotate.getState().show()}>
           截圖
         </button>
         <button type="button" className="focus-button" title="只留工作區塊：全螢幕，並收起這份清單（F11）" onClick={() => void useFocus.getState().set(true)}>
           專心
+        </button>
+        <button
+          type="button"
+          className="prompts-button"
+          aria-label="系統提示詞"
+          title="系統提示詞：啟動 Claude Code 時帶著的話"
+          onClick={() => useStore.getState().showPrompts()}
+        >
+          <IconPrompt />
         </button>
         <button
           type="button"

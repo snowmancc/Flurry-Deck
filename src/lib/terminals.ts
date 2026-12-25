@@ -152,11 +152,11 @@ export function mountTerminal(blockId: string, container: HTMLElement, watching 
  * Start the block's program, or re-attach to the one it already runs; either
  * way the view starts clean and the backend fills it.
  */
-export async function connectTerminal(blockId: string, resume = false): Promise<SessionInfo> {
+export async function connectTerminal(blockId: string, resume = false, withoutPrompt = false): Promise<SessionInfo> {
   const e = entry(blockId);
   e.sessionId = null;
   e.term.reset();
-  const info = await api.sessionStart(blockId, e.term.cols, e.term.rows, resume, (data) => {
+  const info = await api.sessionStart(blockId, e.term.cols, e.term.rows, resume, withoutPrompt, (data) => {
     e.term.write(data);
     events.onOutput(blockId);
   });

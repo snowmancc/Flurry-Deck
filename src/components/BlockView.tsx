@@ -1,10 +1,12 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import type { Block } from "../lib/api";
 import { commandLabel } from "../lib/presets";
+import { goesOn, promptNews } from "../lib/prompts";
 import { focusTerminal, mountTerminal } from "../lib/terminals";
 import { conversationDetail, level } from "../lib/usage";
 import { Watching } from "../lib/watching";
 import { restartBlock, stopBlock } from "../state/actions";
+import { currentMark, usePrompts } from "../state/prompts";
 import { useSessions } from "../state/sessions";
 import { useStore } from "../state/store";
 import { ChangesView } from "./ChangesView";
@@ -82,6 +84,8 @@ function CliView({ block }: { block: Block }) {
   const session = useSessions((s) => s.sessions[block.id]);
   const error = useSessions((s) => s.errors[block.id]);
   const busy = useSessions((s) => Boolean(s.busy[block.id]));
+  const promptGone = useSessions((s) => s.promptGone[block.id]);
+  const prompts = usePrompts((s) => s.list);
   const openBlockDialog = useStore((s) => s.openBlockDialog);
   const sessions = useSessions.getState();
   /** Watched, not worked in: it is started, ended and set up from its own view. */
@@ -93,6 +97,10 @@ function CliView({ block }: { block: Block }) {
   const used = running && told?.sessionId === session?.id ? told : undefined;
   /** The running program was started from settings that have since changed. */
   const stale = running && session !== undefined && (session.cwd !== block.cwd || session.command !== block.command);
+  const promptNow = currentMark(prompts, block);
+  const promptMissing = prompts !== null && promptNow === null;
+  /** The running conversation does not go by the block's system prompt as it is now. */
+  const news = running && session ? promptNews(promptNow, session.promptMark, block.promptHeld) : null;
   /** Nothing has been started here since Flurry opened: that is for the user to ask. */
   const waiting = !session && !error && !busy;
   const status = error ? "無法啟動" : running ? "執行中" : session ? "已結束" : busy ? "啟動中…" : "尚未啟動";
@@ -108,6 +116,18 @@ function CliView({ block }: { block: Block }) {
           <span className="meta-command">{commandLabel(block.command)}</span>
           <span className="meta-cwd">{block.cwd}</span>
         </span>
+        {block.prompt && (
+          <span
+            className={`prompt-chip${promptMissing ? " is-gone" : ""}`}
+            title={
+              promptMissing
+                ? "這份系統提示詞找不到或無法使用，下次啟動時要重新選"
+                : `系統提示詞，每次啟動都帶著：\n\n${prompts?.find((p) => p.name === block.prompt)?.text ?? ""}`
+            }
+          >
+            {block.prompt}
+          </span>
+        )}
         {used && used.contextPercent !== null && (
           <span className={`usage-chip is-${level(used.contextPercent)}`} title={conversationDetail(used)}>
             上下文 {Math.round(used.contextPercent)}%
@@ -138,6 +158,22 @@ function CliView({ block }: { block: Block }) {
           </button>
         </div>
       )}
+      {news && !stale && !watching && (
+        <div className="banner" role="status">
+          <span>
+            {news === "held"
+              ? "這場對話還照著它開始時的系統提示詞；開新對話，或對話壓縮之後，才會換成現在的。"
+              : goesOn(block.command)
+                ? "系統提示詞已更新，重新啟動並開新對話後生效。"
+                : "系統提示詞已更新，開新對話後生效。"}
+          </span>
+          {!goesOn(block.command) && (
+            <button disabled={busy} onClick={() => void restartBlock(block)}>
+              開新對話
+            </button>
+          )}
+        </div>
+      )}
       {session && !session.running && !error && (
         <div className="banner" role="status">
           <span>程式已結束{session.exitCode != null ? `（代碼 ${session.exitCode}）` : ""}。</span>
@@ -158,9 +194,14 @@ function CliView({ block }: { block: Block }) {
           <h2>無法啟動</h2>
           <p>{error}</p>
           <div className="placeholder-actions" hidden={watching}>
-            <button className="primary" disabled={busy} onClick={() => void sessions.restart(block.id)}>
+            <button className="primary" disabled={busy} onClick={() => void sessions.restart(block.id, promptGone?.resume)}>
               重試
             </button>
+            {promptGone && (
+              <button disabled={busy} onClick={() => void sessions.restart(block.id, promptGone.resume, true)}>
+                這次不帶提示詞
+              </button>
+            )}
             <button onClick={() => openBlockDialog({ block })}>修改設定</button>
           </div>
         </div>
